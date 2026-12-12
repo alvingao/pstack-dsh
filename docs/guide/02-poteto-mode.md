@@ -1,4 +1,6 @@
 # Route work through `/poteto-mode`
+> **DeepSeek Harness note:** this guide was written for Cursor. This port runs on DSH; read [`docs/harness/dsh.md`](../harness/dsh.md) for the tool, subagent, model, and path substitutions. Commands use `/name` without a prefix.
+
 
 `/poteto-mode` is the front door. You give it a goal, it matches one of twenty-two playbooks, copies that playbook's steps into the todo list, and calls the other skills as the steps need them. In this page you learn what a good prompt looks like, and how little of one you actually need.
 
@@ -98,7 +100,7 @@ continue
 keep going until done
 ```
 
-Short works because the playbook holds the structure, and a Custom Mode keeps `/poteto-mode` in context on every turn. [Set up pstack](./01-setup.md#run-your-first-task) shows how to start one. Your words carry the intent, and the skill carries the rigor.
+Short works because the playbook holds the structure, and `/pstack-mode on` keeps poteto-mode applying on every turn. [Set up pstack](./01-setup.md#run-your-first-task) shows how to start it. Your words carry the intent, and the skill carries the rigor.
 
 ## Switch tasks with "new task"
 

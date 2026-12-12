@@ -1,4 +1,6 @@
 # Understand the code before changing it
+> **DeepSeek Harness note:** this guide was written for Cursor. This port runs on DSH; read [`docs/harness/dsh.md`](../harness/dsh.md) for the tool, subagent, model, and path substitutions. Commands use `/name` without a prefix.
+
 
 Editing code you don't understand is how subtle regressions ship, and that's as true for the agent as for you. Agents usually fail in one of two ways. They misread what you want, or they don't have the context to do the work right. [What goes in a prompt](./02-poteto-mode.md#what-goes-in-a-prompt) handles the first. This page handles the second.
 

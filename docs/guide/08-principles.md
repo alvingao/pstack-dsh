@@ -1,4 +1,6 @@
 # Steer with principle names
+> **DeepSeek Harness note:** this guide was written for Cursor. This port runs on DSH; read [`docs/harness/dsh.md`](../harness/dsh.md) for the tool, subagent, model, and path substitutions. Commands use `/name` without a prefix.
+
 
 pstack ships 24 principles as individual skills. `/poteto-mode` reads their index at the start of every multi-step task, applies the ones the task triggers, and names each applied principle in its reply along with the decision it changed.
 
