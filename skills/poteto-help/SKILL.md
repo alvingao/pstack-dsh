@@ -24,7 +24,7 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does:
 
-- No `~/.dsh/pstack-models.json` means `/setup-pstack` hasn't run for this user, so every role inherits the session route.
+- When neither `~/.dsh/pstack-models.json` nor `<project>/.dsh/pstack-models.json` exists, `/setup-pstack` hasn't run, so every role inherits the session route.
 - No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app. Mention `/create-verification-skill` when the question is about proving a change works.
 - No formal verification skill in the project means no property is checked past what tests reach. Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
 
@@ -36,7 +36,7 @@ When the route file is missing and it matters, ask whether the user wants to pic
 ## Get set up
 
 1. Install the bundle: in DSH open **Plugins → Add plugin** and pick the local `pstack-dsh` directory, or install `@tanyun/pstack-dsh` once it is published. The plugin ships every pstack skill; nothing is loaded until a skill is invoked.
-2. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It reads the routes this session authorizes, asks for a reasoning budget, maps a route to each role, and writes `~/.dsh/pstack-models.json`. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
+2. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It reads the routes this session authorizes, asks for a reasoning budget, maps a route to each role, and writes `.dsh/pstack-models.json`, or `~/.dsh/pstack-models.json` for every workspace. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
 3. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail. Add `/pstack-mode on` if the whole session should stay in the mode.
 
 Installing changes nothing until the user invokes a skill. The [README](../../README.md) and [guide page 1](../../docs/guide/01-setup.md) have the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).

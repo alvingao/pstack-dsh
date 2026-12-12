@@ -88,7 +88,7 @@ With model selection off, only the session's current route is available. Setup t
 | --- | --- |
 | `/poteto-mode <task>` | Run one task under a playbook |
 | `/pstack-mode on\|off\|status` | Sticky mode for the session, durable across resume and fork |
-| `/setup-pstack` | Discover routes and write `~/.dsh/pstack-models.json` |
+| `/setup-pstack` | Discover routes and write `.dsh/pstack-models.json` or the user-wide file |
 | `/poteto-help` | Route a question to the right skill, playbook, or guide page |
 | `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/unslop`, ... | The individual skills; see [`skills/`](skills/) |
 

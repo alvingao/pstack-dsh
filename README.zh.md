@@ -88,7 +88,7 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 | --- | --- |
 | `/poteto-mode <任务>` | 按某个 playbook 执行一个任务 |
 | `/pstack-mode on\|off\|status` | 会话级粘性模式，resume/fork 后仍然有效 |
-| `/setup-pstack` | 发现路由并写入 `~/.dsh/pstack-models.json` |
+| `/setup-pstack` | 发现路由并写入 `.dsh/pstack-models.json` 或用户级文件 |
 | `/poteto-help` | 把问题路由到正确的技能、playbook 或指南页面 |
 | `/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/unslop`…… | 单个技能；见 [`skills/`](skills/) |
 

@@ -23,7 +23,7 @@ Run:
 /setup-pstack
 ```
 
-[`/setup-pstack`](../../skills/setup-pstack/SKILL.md) calls DSH's `list_subagent_models`, asks for a reasoning budget, shows each role (code delegates, judgment, review panels), and asks what you want. It writes `~/.dsh/pstack-models.json`, which every loaded pstack skill reads.
+[`/setup-pstack`](../../skills/setup-pstack/SKILL.md) calls DSH's `list_subagent_models`, asks for a reasoning budget, shows each role (code delegates, judgment, review panels), and asks what you want. It writes `.dsh/pstack-models.json` for this project, or `~/.dsh/pstack-models.json` for every workspace. Every loaded pstack skill reads the chosen file.
 
 To let pstack use GLM, a gateway, or another provider, first open **Plugins → Subagent → Model selection** in DSH, enable it, and select the routes subagents may use. The policy is sampled when a top-level session is created, so start a new session before running setup again.
 
