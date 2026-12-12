@@ -83,21 +83,28 @@ test('renders role routes, panel seats, and inherit-parent', () => {
   assert.match(text, /Budget: large/)
 })
 
-test('workspace route files are addressable and resolvable', () => {
+test('resolves a workspace route file, and prefers a user-wide one', () => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const directory = mkdtempSync(join(tmpdir(), 'pstack-ws-'))
   const expected = join(directory, '.dsh', 'pstack-models.json')
   assert.equal(workspaceRoutesFile(directory), expected)
   mkdirSync(join(directory, '.dsh'))
   writeFileSync(expected, '{"version":1,"routes":{}}')
-  const previous = process.env.PSTACK_DSH_ROUTES
+  const previousRoutes = process.env.PSTACK_DSH_ROUTES
+  const previousHome = process.env.HOME
   delete process.env.PSTACK_DSH_ROUTES
+  process.env.HOME = home
   try {
-    // A user-wide file may exist on a developer machine; the workspace file is
-    // the answer only when it does not.
-    const resolved = routesFile(directory)
-    assert.ok(resolved === expected || resolved.endsWith('.dsh/pstack-models.json'))
+    assert.equal(routesFile(directory), expected)
+    const userWide = join(home, '.dsh', 'pstack-models.json')
+    mkdirSync(join(home, '.dsh'), { recursive: true })
+    writeFileSync(userWide, '{"version":1,"routes":{}}')
+    assert.equal(routesFile(directory), userWide)
   } finally {
-    if (previous !== undefined) process.env.PSTACK_DSH_ROUTES = previous
+    if (previousRoutes === undefined) delete process.env.PSTACK_DSH_ROUTES
+    else process.env.PSTACK_DSH_ROUTES = previousRoutes
+    if (previousHome === undefined) delete process.env.HOME
+    else process.env.HOME = previousHome
   }
 })
 
