@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -34,6 +34,25 @@ test('discovers all bundled pstack skills with valid invocation', () => {
   assert.equal(mode.invocation.modelInvocable, false)
   const setup = candidates.find(skill => skill.name === 'setup-pstack')
   assert.equal(setup.invocation.modelInvocable, true)
+})
+
+test('setup-pstack documents every role a bundled skill names', () => {
+  const files = []
+  const walk = directory => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (path.endsWith('.md')) files.push(path)
+    }
+  }
+  walk(join(root, 'skills'))
+  const consumed = new Set()
+  for (const file of files) {
+    for (const match of readFileSync(file, 'utf8').matchAll(/`([a-z][a-z ,-]*)` role/g)) consumed.add(match[1])
+  }
+  const setup = readFileSync(join(root, 'skills/setup-pstack/SKILL.md'), 'utf8')
+  const documented = new Set([...setup.matchAll(/^\| `([^`]+)` \|/gm)].map(match => match[1]))
+  assert.deepEqual([...consumed].filter(role => !documented.has(role)), [])
 })
 
 test('renders a fallback when the route file is absent', () => {
