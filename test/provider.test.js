@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { discoverSkills, parseFrontmatter } from '../lib/skills.js'
-import { renderRoutes, routesFile, workspaceRoutesFile } from '../lib/routes.js'
+import { ROLE_ORDER, renderRoutes, routesFile, workspaceRoutesFile } from '../lib/routes.js'
 import { withEnv } from './helpers/env.js'
 
 const root = new URL('..', import.meta.url).pathname
@@ -54,6 +54,7 @@ test('setup-pstack documents every role a bundled skill names', () => {
   const setup = readFileSync(join(root, 'skills/setup-pstack/SKILL.md'), 'utf8')
   const documented = new Set([...setup.matchAll(/^\| `([^`]+)` \|/gm)].map(match => match[1]))
   assert.deepEqual([...consumed].filter(role => !documented.has(role)), [])
+  assert.deepEqual(ROLE_ORDER.filter(role => !documented.has(role)), [])
 })
 
 test('renders a fallback when the route file is absent', () => {
