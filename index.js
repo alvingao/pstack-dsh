@@ -72,5 +72,5 @@ export function apply(ctx) {
     else console.warn(warning)
   }
   ctx.skills.registerProvider(() => provider)
-  installMode(ctx, { root, routes: () => renderRoutes(routesFile()) })
+  installMode(ctx, { root, routes: cwd => renderRoutes(routesFile(cwd)) })
 }
