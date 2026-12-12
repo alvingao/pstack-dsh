@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { discoverSkills, parseFrontmatter } from '../lib/skills.js'
+import { renderRoutes } from '../lib/routes.js'
+
+const root = new URL('..', import.meta.url).pathname
+
+test('parses quoted, plain, and folded frontmatter', () => {
+  const quoted = parseFrontmatter('---\nname: demo\ndescription: "a: b"\n---\nbody\n')
+  assert.deepEqual(quoted.data, { name: 'demo', description: 'a: b' })
+  assert.equal(quoted.body, 'body\n')
+
+  const folded = parseFrontmatter('---\nname: demo\ndescription: >-\n  one\n  two\n---\nbody\n')
+  assert.equal(folded.data.description, 'one two')
+})
+
+test('discovers all bundled pstack skills with valid invocation', () => {
+  const { candidates, warnings } = discoverSkills(root)
+  assert.equal(warnings.length, 0)
+  assert.equal(candidates.length, 60)
+  assert.equal(new Set(candidates.map(skill => skill.name)).size, 60)
+  for (const skill of candidates) {
+    assert.match(skill.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    assert.ok(skill.description.length > 10)
+    assert.equal(skill.provider, 'pstack')
+    assert.equal(skill.source, 'bundled')
+    assert.equal(skill.rank, 600)
+  }
+  const mode = candidates.find(skill => skill.name === 'poteto-mode')
+  assert.equal(mode.invocation.userInvocable, true)
+  assert.equal(mode.invocation.modelInvocable, false)
+  const setup = candidates.find(skill => skill.name === 'setup-pstack')
+  assert.equal(setup.invocation.modelInvocable, true)
+})
+
+test('renders a fallback when the route file is absent', () => {
+  const text = renderRoutes(join(tmpdir(), 'pstack-dsh-does-not-exist.json'))
+  assert.match(text, /No readable/)
+  assert.match(text, /inherit/)
+})
+
+test('renders role routes, panel seats, and inherit-parent', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-routes-'))
+  const file = join(directory, 'pstack-models.json')
+  writeFileSync(file, JSON.stringify({
+    version: 1,
+    budget: 'large',
+    routes: {
+      'feature, refactoring': { provider: 'p', model: 'm', reasoning_effort: 'high' },
+      'arena runners': [
+        { provider: 'p', model: 'a', reasoning_effort: 'high' },
+        { provider: 'p', model: 'b', reasoning_effort: 'low' },
+      ],
+      'swarm workers': 'inherit-parent',
+    },
+  }))
+  const text = renderRoutes(file)
+  assert.match(text, /feature, refactoring.*p\/m at effort high/)
+  assert.match(text, /seat 2: p\/b at effort low/)
+  assert.match(text, /swarm workers.*inherit-parent/)
+  assert.match(text, /Budget: large/)
+})
+
+test('malformed route files fall back without throwing', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-bad-routes-'))
+  const file = join(directory, 'pstack-models.json')
+  writeFileSync(file, '{not json')
+  assert.match(renderRoutes(file), /No readable/)
+})

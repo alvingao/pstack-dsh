@@ -1,0 +1,59 @@
+{
+  "name": "@tanyun/pstack-dsh",
+  "version": "0.15.51-dsh.1",
+  "description": "poteto's pstack, ported to DeepSeek Harness: rigorous agent workflows, 60 skills, 23 playbooks, and a per-session sticky mode.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "icon": "./icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "skills",
+    "agents",
+    "docs",
+    "automations",
+    "locale/*.json",
+    "icon.svg",
+    "LICENSE",
+    "NOTICE.md",
+    "README.md",
+    "README.zh.md"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "pstack",
+    "poteto-mode",
+    "agent-skills",
+    "workflow",
+    "engineering"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alvingao/pstack-dsh.git"
+  },
+  "homepage": "https://github.com/alvingao/pstack-dsh#readme",
+  "bugs": {
+    "url": "https://github.com/alvingao/pstack-dsh/issues"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "check:skills": "node scripts/check-skills.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

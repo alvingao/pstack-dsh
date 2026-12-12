@@ -1,0 +1,35 @@
+# pstack for DeepSeek Harness（中文）
+
+pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它移植到 DeepSeek Harness：60 个技能、23 个 playbook、两份委派角色说明，以及按会话保持的粘性模式。
+
+**致敬：** pstack 由 Lauren Tan（[poteto](https://x.com/poteto)）创建，以 MIT 许可证发布在 [`cursor/plugins`](https://github.com/cursor/plugins)。上游：<https://github.com/cursor/plugins/tree/main/pstack>。本仓库是独立移植，方法论和文字均来自 poteto。
+
+## 使用
+
+- `/poteto-mode <任务>`：把任务匹配到一个 playbook，并按步骤需要运行其他技能。
+- `/pstack-mode on`：让 poteto-mode 在本会话每轮生效；`/pstack-mode status` 查看状态，`/pstack-mode off` 关闭。resume 和 fork 后状态保留。
+- `/setup-pstack`：发现 DSH 授权的模型路由，询问推理预算，并写入 `~/.dsh/pstack-models.json`。
+- `/poteto-help`：把问题路由到正确的技能、playbook 或指南页面。
+- 所有内置技能都可以用 `/name` 调用；模型也可以直接读取 `<pstack-root>/skills/<name>/SKILL.md`。
+
+## DSH 映射
+
+插件会在每个加载的技能前附上 DeepSeek Harness 说明，把 Cursor 的工具、子代理字段、路径和模型 slug 映射到 DSH。完整说明见 `docs/harness/dsh.md`。
+
+- 子代理使用 `subagent`；没有 `subagent_type`、`readonly`、`run_in_background` 或 `environment` 字段。
+- 隔离使用 `git worktree`，不再有 Cursor cloud agents。
+- 模型角色使用精确的 `provider`/`model`/`reasoning_effort` 路由；`inherit-parent` 表示三项都不传。
+- Cursor 独有功能（Bugbot、Automations、Custom Modes、`cursor-team-kit`、`/loop`）会写一行 `Skipped on DSH: <step>. <reason>.` 后跳过。
+
+## 限制
+
+- 技能和上游指南是英文；只有项目文档是中英双语。
+- pstack 的模型多样性取决于 DSH 的 Subagent Model selection 设置。只授权一条路由时，面板席位会重复，供应商多样性降低。
+- 会话的模型选择策略在创建时采样；修改后需要新建会话。
+- DSH 会话日志是 zstd 压缩的；无法读取日志时，依赖 transcript 的步骤会写一行跳过。
+- `make-bot-ui` 和 benny automations 是 Cursor 独有功能，仅为参考保留，在 DSH 上跳过。
+- Cursor 插件清单仅为追溯保留，DSH 会忽略。
+
+## 许可证
+
+MIT；原始版权 (c) 2026 Lauren Tan，移植修改版权 (c) 2026 pstack-dsh contributors。见 `LICENSE` 和 `NOTICE.md`。

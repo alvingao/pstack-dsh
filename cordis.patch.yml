@@ -1,0 +1,5 @@
+# Installs pstack as one Host plugin. The plugin registers the bundled skills
+# on the Harness skill registry and the /pstack-mode command.
+- insert:
+    - id: pstack-dsh
+      name: '@tanyun/pstack-dsh'

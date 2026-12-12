@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { apply } from '../index.js'
+
+function harness() {
+  process.env.PSTACK_DSH_ROUTES = '/nonexistent/pstack-routes.json'
+  const state = { provider: undefined, command: undefined, preStep: undefined }
+  const ctx = {
+    skills: { registerProvider(create) { state.provider = create({}) } },
+    inject(_deps, callback) { callback(ctx) },
+    commands: { register(definition) { state.command = definition } },
+    on(event, listener) { if (event === 'agent/pre-step') state.preStep = listener },
+    logger: { warn() {} },
+  }
+  apply(ctx)
+  return state
+}
+
+function agentWith(events) {
+  return {
+    session: {
+      seq: events.length,
+      eventAt(seq) { return events[seq] },
+    },
+  }
+}
+
+const run = args => ({ type: 'command/run', data: { name: 'pstack-mode', args } })
+const next = messages => async () => ({ kind: 'enter', messages })
+
+test('apply registers the provider and the pstack-mode command', async () => {
+  const { provider, command } = harness()
+  const list = await provider.list()
+  assert.equal(list.length, 60)
+  const definition = await provider.get(list.find(skill => skill.name === 'poteto-mode'))
+  assert.match(definition.content, /pstack on DeepSeek Harness/)
+  assert.match(definition.content, /pstack role routes/)
+  assert.equal(definition.resourceBase.kind, 'directory')
+  assert.equal(command.name, 'pstack-mode')
+  assert.equal(command.handler({ agent: agentWith([run('on')]), rawInput: 'status' }).text, 'pstack mode is on for this session.')
+  assert.equal(command.handler({ agent: agentWith([]), rawInput: 'garbage' }).kind, 'error')
+})
+
+test('an active mode appends one reminder at the first step of a turn', async () => {
+  const { preStep } = harness()
+  const agent = agentWith([run('on')])
+  const decision = await preStep({ agent, step: 1, signal: new AbortController().signal }, next([{ role: 'user' }]))
+  assert.equal(decision.messages.length, 2)
+  assert.equal(decision.messages[1].source.kind, 'pstack-mode')
+  assert.match(decision.messages[1].content[0].text, /poteto-mode/)
+
+  const later = await preStep({ agent, step: 2, signal: new AbortController().signal }, next([{ role: 'user' }]))
+  assert.equal(later.messages.length, 1)
+})
+
+test('an inactive mode, a rejected step, or an already-loaded skill adds nothing', async () => {
+  const { preStep } = harness()
+  const off = agentWith([])
+  const signal = new AbortController().signal
+  assert.equal((await preStep({ agent: off, step: 1, signal }, next([{ role: 'user' }]))).messages.length, 1)
+
+  const on = agentWith([run('on')])
+  const rejected = await preStep({ agent: on, step: 1, signal }, async () => ({ kind: 'reject' }))
+  assert.equal(rejected.kind, 'reject')
+
+  const loaded = await preStep(
+    { agent: on, step: 1, signal },
+    next([{ role: 'user', content: [{ type: 'text', text: '<skill_content name="poteto-mode">x</skill_content>' }] }]),
+  )
+  assert.equal(loaded.messages.length, 1)
+})

@@ -1,0 +1,35 @@
+# pstack for DeepSeek Harness
+
+pstack is poteto's engineering methodology for coding agents. This plugin ports it to DeepSeek Harness: 60 skills, 23 playbooks, two delegate briefs, and a per-session sticky mode.
+
+**Credit:** pstack is created by Lauren Tan ([poteto](https://x.com/poteto)) and published in [`cursor/plugins`](https://github.com/cursor/plugins) under the MIT License. Upstream: <https://github.com/cursor/plugins/tree/main/pstack>. This is an independent port; all methodology and prose are poteto's.
+
+## Use
+
+- `/poteto-mode <task>` matches the task to one playbook and runs the other skills as its steps need them.
+- `/pstack-mode on` keeps poteto-mode on for every turn in the session; `/pstack-mode status` reports it; `/pstack-mode off` stops it. State survives resume and fork.
+- `/setup-pstack` discovers the model routes DSH authorizes, asks for a reasoning budget, and writes `~/.dsh/pstack-models.json`.
+- `/poteto-help` routes a question to the right skill, playbook, or guide page.
+- Every bundled skill is available as `/name`; the model can also read `<pstack-root>/skills/<name>/SKILL.md`.
+
+## DSH mapping
+
+The plugin appends a DeepSeek Harness header to every loaded skill, mapping Cursor tools, subagent fields, paths, and model slugs to DSH. The long form is in `docs/harness/dsh.md`.
+
+- Subagents use `subagent`; there are no `subagent_type`, `readonly`, `run_in_background`, or `environment` fields.
+- Isolation uses `git worktree` instead of Cursor cloud agents.
+- Model roles use exact `provider`/`model`/`reasoning_effort` routes; `inherit-parent` omits them.
+- Cursor-only features (Bugbot, Automations, Custom Modes, `cursor-team-kit`, `/loop`) are skipped with one line: `Skipped on DSH: <step>. <reason>.`
+
+## Limitations
+
+- The skills and guide are in English. Only the project documentation is bilingual.
+- pstack's model diversity depends on DSH's Subagent model-selection setting. With one authorized route, panel seats repeat and vendor diversity is reduced.
+- The session's model-selection policy is sampled at creation; changing it requires a new session.
+- DSH session logs are zstd-compressed. Transcript-dependent steps are skipped with a line when a log cannot be read.
+- `make-bot-ui` and the bundled benny automations are Cursor-only; they ship for reference and are skipped on DSH.
+- The Cursor plugin manifests are retained for provenance and ignored by DSH.
+
+## License
+
+MIT, Copyright (c) 2026 Lauren Tan; port modifications Copyright (c) 2026 pstack-dsh contributors. See `LICENSE` and `NOTICE.md`.
