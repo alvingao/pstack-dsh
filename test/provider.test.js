@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { discoverSkills, parseFrontmatter } from '../lib/skills.js'
 import { renderRoutes, routesFile, workspaceRoutesFile } from '../lib/routes.js'
+import { withEnv } from './helpers/env.js'
 
 const root = new URL('..', import.meta.url).pathname
 
@@ -83,7 +84,7 @@ test('renders role routes, panel seats, and inherit-parent', () => {
   assert.match(text, /Budget: large/)
 })
 
-test('a workspace route file wins over a user-wide one', () => {
+test('a workspace route file wins over a user-wide one', async () => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const directory = mkdtempSync(join(tmpdir(), 'pstack-ws-'))
   const expected = join(directory, '.dsh', 'pstack-models.json')
@@ -91,21 +92,12 @@ test('a workspace route file wins over a user-wide one', () => {
   const userWide = join(home, '.dsh', 'pstack-models.json')
   mkdirSync(join(home, '.dsh'), { recursive: true })
   writeFileSync(userWide, '{"version":1,"routes":{}}')
-  const previousRoutes = process.env.PSTACK_DSH_ROUTES
-  const previousHome = process.env.HOME
-  delete process.env.PSTACK_DSH_ROUTES
-  process.env.HOME = home
-  try {
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, () => {
     assert.equal(routesFile(directory), userWide)
     mkdirSync(join(directory, '.dsh'))
     writeFileSync(expected, '{"version":1,"routes":{}}')
     assert.equal(routesFile(directory), expected)
-  } finally {
-    if (previousRoutes === undefined) delete process.env.PSTACK_DSH_ROUTES
-    else process.env.PSTACK_DSH_ROUTES = previousRoutes
-    if (previousHome === undefined) delete process.env.HOME
-    else process.env.HOME = previousHome
-  }
+  })
 })
 
 test('malformed route files fall back without throwing', () => {

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { apply } from '../index.js'
 import { parseModeArgument, readModeState, renderReminder } from '../lib/mode.js'
+import { withEnv } from './helpers/env.js'
 
 function sessionWith(events) {
   return {
@@ -71,20 +72,12 @@ test('the reminder reads the workspace route file', async () => {
       routes: { 'feature, refactoring': { provider: 'p', model: 'workspace-model', reasoning_effort: 'high' } },
     }),
   )
-  const savedHome = process.env.HOME
-  const savedRoutes = process.env.PSTACK_DSH_ROUTES
-  process.env.HOME = home
-  delete process.env.PSTACK_DSH_ROUTES
-  try {
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
     const decision = await preStepWith(workspace)(
       { agent: { session: sessionWith([run('on')]) }, step: 1, signal: { aborted: false } },
       async () => ({ kind: 'accept', messages: [] }),
     )
     const text = decision.messages.at(-1).content[0].text
     assert.match(text, /workspace-model/)
-  } finally {
-    if (savedHome === undefined) delete process.env.HOME
-    else process.env.HOME = savedHome
-    if (savedRoutes !== undefined) process.env.PSTACK_DSH_ROUTES = savedRoutes
-  }
+  })
 })
