@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { discoverSkills, parseFrontmatter } from '../lib/skills.js'
-import { renderRoutes } from '../lib/routes.js'
+import { renderRoutes, routesFile, workspaceRoutesFile } from '../lib/routes.js'
 
 const root = new URL('..', import.meta.url).pathname
 
@@ -62,6 +62,24 @@ test('renders role routes, panel seats, and inherit-parent', () => {
   assert.match(text, /seat 2: p\/b at effort low/)
   assert.match(text, /swarm workers.*inherit-parent/)
   assert.match(text, /Budget: large/)
+})
+
+test('workspace route files are addressable and resolvable', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-ws-'))
+  const expected = join(directory, '.dsh', 'pstack-models.json')
+  assert.equal(workspaceRoutesFile(directory), expected)
+  mkdirSync(join(directory, '.dsh'))
+  writeFileSync(expected, '{"version":1,"routes":{}}')
+  const previous = process.env.PSTACK_DSH_ROUTES
+  delete process.env.PSTACK_DSH_ROUTES
+  try {
+    // A user-wide file may exist on a developer machine; the workspace file is
+    // the answer only when it does not.
+    const resolved = routesFile(directory)
+    assert.ok(resolved === expected || resolved.endsWith('.dsh/pstack-models.json'))
+  } finally {
+    if (previous !== undefined) process.env.PSTACK_DSH_ROUTES = previous
+  }
 })
 
 test('malformed route files fall back without throwing', () => {

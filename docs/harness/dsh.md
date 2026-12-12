@@ -56,7 +56,7 @@ Start independent delegations together in one assistant message. Do not poll for
 Cursor model slugs (`claude-*`, `gemini-*`, `gpt-*`, `grok-*`, `cursor-*`) do not exist on DSH. A child route is an exact `provider`/`model` pair, with an optional `reasoning_effort`.
 
 1. In DSH, open **Plugins → Subagent → Model selection**, enable it, and select the routes subagents may use. This setting is sampled when a top-level session is created, so start a new session after changing it.
-2. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a reasoning budget, and writes `~/.dsh/pstack-models.json` with one value per pstack role.
+2. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a reasoning budget, and writes one value per pstack role to `<project>/.dsh/pstack-models.json` by default, or `~/.dsh/pstack-models.json` for every workspace.
 3. Every loaded pstack skill appends the current role routes. Pass `provider`, `model`, and `reasoning_effort` together on the `subagent` call for a real route. For `inherit-parent`, omit all three.
 4. A route not authorized for the session fails. Report the failure; do not retry it blindly or invent a fallback provider.
 
@@ -70,7 +70,7 @@ DeepSeek reasoning efforts are model-owned. A model may expose `off`, `low`, `hi
 | --- | --- |
 | `.cursor/skills/` | `.dsh/skills/` |
 | `~/.cursor/skills/` | `~/.dsh/skills/` |
-| `~/.cursor/rules/pstack-models.mdc` | `~/.dsh/pstack-models.json` |
+| `~/.cursor/rules/pstack-models.mdc` | `.dsh/pstack-models.json` (workspace) or `~/.dsh/pstack-models.json` (user-wide) |
 | `.cursor/worktrees/` | Any path you choose; `git worktree` owns it |
 | `~/.cursor/projects/<slug>/agent-transcripts/` | `~/.dsh/sessions/--<workspace path with / as ->--/session-<uuid>/session.v4.jsonl.zstd`, decompress with `zstd -dc` |
 | `~/\.cursor/plugins/` | The installed plugin package, or `~/.dsh/profiles/<profile>/node_modules/` |

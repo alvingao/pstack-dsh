@@ -43,7 +43,7 @@ function createProvider(root) {
   const provider = {
     name: PROVIDER,
     list: () => Promise.resolve(candidates.map(({ directory, file, ...candidate }) => candidate)),
-    async get(candidate) {
+    async get(candidate, options) {
       const known = byName.get(candidate.name) ?? candidate
       const { data, body } = parseFrontmatter(readFileSync(known.file, 'utf8'))
       return {
@@ -53,7 +53,7 @@ function createProvider(root) {
         provider: PROVIDER,
         source: 'bundled',
         resourceBase: { kind: 'directory', path: known.directory },
-        content: `${header}\n\n${body.trimStart()}\n\n${renderRoutes()}`,
+        content: `${header}\n\n${body.trimStart()}\n\n${renderRoutes(routesFile(options?.cwd))}`,
       }
     },
   }
@@ -65,7 +65,7 @@ function createProvider(root) {
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
-  const root = fileURLToPath(new URL('./', import.meta.url))
+  const root = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '')
   const { provider, warnings } = createProvider(root)
   for (const warning of warnings) {
     if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(warning)

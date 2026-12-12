@@ -1,11 +1,11 @@
 ---
 name: setup-pstack
-description: Configure which DeepSeek Harness routes pstack uses per role and at what reasoning effort. Detects the routes this session authorizes and writes ~/.dsh/pstack-models.json. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.
+description: Configure which DeepSeek Harness routes pstack uses per role and at what reasoning effort. Detects the routes this session authorizes and writes .dsh/pstack-models.json or the user-wide file. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.
 ---
 
 # Setup pstack
 
-Write `~/.dsh/pstack-models.json`, the role-route file every pstack skill reads. This port runs on DeepSeek Harness, so routes come from DSH's `list_subagent_models` tool, not from Cursor model slugs.
+Write `.dsh/pstack-models.json` for this workspace (the default) or `~/.dsh/pstack-models.json` for every workspace. Every pstack skill reads it. This port runs on DeepSeek Harness, so routes come from DSH's `list_subagent_models` tool, not from Cursor model slugs.
 
 ## Steps
 
@@ -22,7 +22,7 @@ If the tool is missing entirely, say so, set every role to `inherit-parent`, and
 
 ### 2. Load current state
 
-If `~/.dsh/pstack-models.json` exists, read it and treat its `budget` and `routes` as the current choices. Keep every value the user chose. Drop a role key this skill does not define, and say which keys you dropped. Otherwise start from the defaults in step 5.
+If `<project>/.dsh/pstack-models.json` or `~/.dsh/pstack-models.json` exists, read it and treat its `budget` and `routes` as the current choices. The plugin prefers the user-wide file when both exist, so say which one you are updating. Keep every value the user chose. Drop a role key this skill does not define, and say which keys you dropped. Otherwise start from the defaults in step 5.
 
 ### 3. Ask for a budget
 
@@ -64,9 +64,11 @@ Show every role, its route, and its effort. Mark a route that `list_subagent_mod
 
 Every written object needs `provider`, `model`, and `reasoning_effort`. Reject a route the tool did not list. Reject an effort the model did not list. A role may be `"inherit-parent"`, or an array of those values and objects.
 
-### 6. Write the file
+### 6. Choose where to save and write it
 
-Create `~/.dsh/pstack-models.json` with this shape, overwriting the whole file so re-runs stay idempotent. Keep the JSON valid; a malformed file makes every pstack skill fall back to session routes.
+Default to `<project>/.dsh/pstack-models.json`, which sits inside the workspace and needs no extra approval. Offer the user-wide `~/.dsh/pstack-models.json` when they want every workspace to share the routes; writing there is outside the workspace, so DSH asks for approval. The plugin prefers the user-wide file when both exist.
+
+Write the chosen file with this shape, overwriting the whole file so re-runs stay idempotent. Keep the JSON valid; a malformed file makes every pstack skill fall back to session routes.
 
 ```json
 {
@@ -101,7 +103,7 @@ The example above reflects a single-route session. Replace the routes and effort
 
 ### 7. Confirm
 
-Tell the user the file was written, where it is, and that pstack reads it on the next skill load. If they changed the model-selection policy, tell them to start a new session so the new routes are authorized. Re-running this skill updates the file.
+Tell the user whether the file is workspace-local or user-wide, its exact path, and that pstack reads it on the next skill load. If they changed the model-selection policy, tell them to start a new session so the new routes are authorized. Re-running this skill updates the file.
 
 ### 8. Offer a verification skill (optional)
 

@@ -21,7 +21,7 @@ If pstack helps you, star and support the [original project](https://github.com/
 - **`/poteto-mode`** with **23 playbooks**: investigation, bug fix, perf, hillclimb, runtime and trace forensics, feature, refactoring, prototype, visual parity, authoring a skill, eval, babysit, shipping, autonomous run, autopilot-full, autopilot-stack, session pickup, pause safely, multi-phase plan, worktree cleanup, and opening a PR.
 - **60 skills**: workflow skills such as `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/unslop`, `/technical-writing`; 24 `principle-*` skills; verification, formal verification, statechart, and review skills.
 - **`/pstack-mode on|off|status`**, a per-session sticky mode that replaces Cursor Custom Modes. The full skill is not re-injected every turn; a short reminder points at it.
-- **Dynamic model routes**, discovered from DSH and written to `~/.dsh/pstack-models.json`. pstack passes a route per role, or inherits the session route when you have not configured one.
+- **Dynamic model routes**, discovered from DSH and written to `.dsh/pstack-models.json` for one project or `~/.dsh/pstack-models.json` for every workspace. pstack passes a route per role, or inherits the session route when you have not configured one.
 - **Two role briefs** for delegates: `agents/poteto-agent.md` and `agents/comment-sicko.md`.
 - **Bilingual project docs**. The ported skills, playbooks, and the upstream guide stay in English.
 
@@ -77,7 +77,7 @@ DSH authorizes child routes per session. To let pstack use GLM, a gateway, or an
 
 1. In DSH, open **Plugins → Subagent → Model selection**, enable it, and select the routes subagents may use.
 2. Start a new session. The policy is sampled when a top-level session is created.
-3. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a `large`/`medium`/`small` reasoning budget, and writes one route per role to `~/.dsh/pstack-models.json`.
+3. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a `large`/`medium`/`small` reasoning budget, and writes one route per role to `.dsh/pstack-models.json` (or the user-wide file).
 4. pstack reads that file on the next skill load. Every role route is listed in the loaded skill, and each `subagent` call passes `provider`, `model`, and `reasoning_effort` together. `inherit-parent` means omit all three.
 
 With model selection off, only the session's current route is available. Setup then uses that route for every role, repeats panel seats, and says that vendor diversity is reduced. With one route you still get useful effort routing: code and judgment can run at `high` or `max` while exploration runs at `low`.

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply } from '../index.js'
 
 function harness() {
@@ -37,6 +40,21 @@ test('apply registers the provider and the pstack-mode command', async () => {
   assert.match(definition.content, /pstack role routes/)
   assert.equal(definition.resourceBase.kind, 'directory')
   assert.equal(command.name, 'pstack-mode')
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  mkdirSync(join(workspace, '.dsh'))
+  writeFileSync(join(workspace, '.dsh', 'pstack-models.json'), JSON.stringify({
+    version: 1,
+    access: 'workspace',
+    routes: { 'swarm workers': { provider: 'ws', model: 'route', reasoning_effort: 'low' } },
+  }))
+  const previous = process.env.PSTACK_DSH_ROUTES
+  delete process.env.PSTACK_DSH_ROUTES
+  try {
+    const scoped = await provider.get(list.find(skill => skill.name === 'poteto-mode'), { cwd: workspace })
+    assert.match(scoped.content, /ws\/route at effort low/)
+  } finally {
+    if (previous !== undefined) process.env.PSTACK_DSH_ROUTES = previous
+  }
   assert.equal(command.handler({ agent: agentWith([run('on')]), rawInput: 'status' }).text, 'pstack mode is on for this session.')
   assert.equal(command.handler({ agent: agentWith([]), rawInput: 'garbage' }).kind, 'error')
 })

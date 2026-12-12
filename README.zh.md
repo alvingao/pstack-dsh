@@ -21,7 +21,7 @@ pstack 由 **Lauren Tan（[poteto](https://x.com/poteto)）** 创建和维护，
 - **`/poteto-mode`** 和 **23 个 playbook**：调查、修 bug、性能、hillclimb、运行时与 trace 取证、新功能、重构、原型、视觉一致性、编写技能、eval、babysit、发布、自主运行、autopilot-full、autopilot-stack、会话接管、安全暂停、多阶段计划、worktree 清理、开 PR。
 - **60 个技能**：`/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/unslop`、`/technical-writing` 等工作流技能，24 个 `principle-*` 原则技能，以及验证、形式化验证、statechart、评审类技能。
 - **`/pstack-mode on|off|status`**：按会话保持的粘性模式，替代 Cursor Custom Modes。每轮不会重复注入完整技能，只附一条简短提醒。
-- **动态模型路由**：通过 DSH 发现可用路由，写入 `~/.dsh/pstack-models.json`；每个角色可以指定路由，未配置时继承当前会话路线。
+- **动态模型路由**：通过 DSH 发现可用路由，写入项目内的 `.dsh/pstack-models.json` 或用户级的 `~/.dsh/pstack-models.json`；每个角色可以指定路由，未配置时继承当前会话路线。
 - **两个委派角色说明**：`agents/poteto-agent.md` 和 `agents/comment-sicko.md`。
 - **中英双语文档**。移植后的技能、playbook 和上游指南保持英文。
 
@@ -77,7 +77,7 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 
 1. 在 DSH 中打开 **Plugins → Subagent → Model selection**，启用并勾选允许子代理使用的路由。
 2. 新建一个会话。策略在顶层会话创建时采样，已有会话不会自动更新。
-3. 运行 `/setup-pstack`。它会调用 `list_subagent_models`，询问 `large`/`medium`/`small` 推理预算，并把每个角色的路由写入 `~/.dsh/pstack-models.json`。
+3. 运行 `/setup-pstack`。它会调用 `list_subagent_models`，询问 `large`/`medium`/`small` 推理预算，并把每个角色的路由写入 `.dsh/pstack-models.json`（或用户级文件）。
 4. 下次加载技能时 pstack 会读取该文件；加载的技能里会列出每个角色的路由，每次 `subagent` 调用同时传 `provider`、`model`、`reasoning_effort`。`inherit-parent` 表示三项都不传。
 
 关闭模型选择时只有当前会话路由可用。Setup 会用同一路由填充所有角色、重复面板席位，并说明供应商多样性降低。即使只有一条路由，推理等级仍然有用：代码和判断可以用 `high` 或 `max`，探索可以用 `low`。
