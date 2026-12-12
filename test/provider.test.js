@@ -83,23 +83,23 @@ test('renders role routes, panel seats, and inherit-parent', () => {
   assert.match(text, /Budget: large/)
 })
 
-test('resolves a workspace route file, and prefers a user-wide one', () => {
+test('a workspace route file wins over a user-wide one', () => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const directory = mkdtempSync(join(tmpdir(), 'pstack-ws-'))
   const expected = join(directory, '.dsh', 'pstack-models.json')
   assert.equal(workspaceRoutesFile(directory), expected)
-  mkdirSync(join(directory, '.dsh'))
-  writeFileSync(expected, '{"version":1,"routes":{}}')
+  const userWide = join(home, '.dsh', 'pstack-models.json')
+  mkdirSync(join(home, '.dsh'), { recursive: true })
+  writeFileSync(userWide, '{"version":1,"routes":{}}')
   const previousRoutes = process.env.PSTACK_DSH_ROUTES
   const previousHome = process.env.HOME
   delete process.env.PSTACK_DSH_ROUTES
   process.env.HOME = home
   try {
-    assert.equal(routesFile(directory), expected)
-    const userWide = join(home, '.dsh', 'pstack-models.json')
-    mkdirSync(join(home, '.dsh'), { recursive: true })
-    writeFileSync(userWide, '{"version":1,"routes":{}}')
     assert.equal(routesFile(directory), userWide)
+    mkdirSync(join(directory, '.dsh'))
+    writeFileSync(expected, '{"version":1,"routes":{}}')
+    assert.equal(routesFile(directory), expected)
   } finally {
     if (previousRoutes === undefined) delete process.env.PSTACK_DSH_ROUTES
     else process.env.PSTACK_DSH_ROUTES = previousRoutes
