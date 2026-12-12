@@ -49,6 +49,7 @@ Build the working table. If the same route is the only one available, every role
 | `arena cross-judge pool` | Arena's cross-judge | up to two routes, ordered by preference |
 | `swarm workers` | Swarm workers and every verification lane | one route, one step below code |
 | `interrogate reviewers` | Interrogate's three adversarial reviewers | up to three routes, one per seat |
+| `how explorer` | the how skill's single explorer | one route, exploration effort |
 
 Use this shape for each role value:
 
@@ -94,7 +95,8 @@ Write the chosen file with this shape, overwriting the whole file so re-runs sta
       { "provider": "deepseek-official", "model": "deepseek-flash", "reasoning_effort": "high" },
       { "provider": "deepseek-official", "model": "deepseek-flash", "reasoning_effort": "high" },
       { "provider": "deepseek-official", "model": "deepseek-flash", "reasoning_effort": "high" }
-    ]
+    ],
+    "how explorer": { "provider": "deepseek-official", "model": "deepseek-flash", "reasoning_effort": "low" }
   }
 }
 ```
