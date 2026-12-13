@@ -16,7 +16,7 @@ function sessionWith(events) {
   }
 }
 
-function preStepWith(cwd) {
+function preStepWith(getWorkingDirectory) {
   let preStep
   apply({
     logger: { warn() {} },
@@ -28,7 +28,7 @@ function preStepWith(cwd) {
       if (event === 'agent/pre-step') preStep = handler
     },
     get(name) {
-      return name === 'workingDirectory' ? { get: () => cwd } : undefined
+      return name === 'workingDirectory' ? getWorkingDirectory() : undefined
     },
   })
   return preStep
@@ -61,6 +61,16 @@ test('the reminder carries the mode, the skill path, and the routes', () => {
   assert.match(text, /pstack role routes/)
 })
 
+test('the reminder carries the DSH harness pointer and the compact tool mapping', () => {
+  const text = renderReminder({ root: '/opt/pstack', routes: '## pstack role routes\n- code: p/m' })
+  assert.match(text, /\/opt\/pstack\/docs\/harness\/dsh\.md/)
+  assert.match(text, /subagent/)
+  assert.match(text, /no working-directory parameter, max delegation depth 1/)
+  assert.match(text, /`bash`/)
+  assert.match(text, /ask_user_question/)
+  assert.match(text, /todo_write/)
+})
+
 test('the reminder reads the workspace route file', async () => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
@@ -73,11 +83,42 @@ test('the reminder reads the workspace route file', async () => {
     }),
   )
   await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
-    const decision = await preStepWith(workspace)(
+    const decision = await preStepWith(() => ({ get: () => workspace }))(
       { agent: { session: sessionWith([run('on')]) }, step: 1, signal: { aborted: false } },
       async () => ({ kind: 'accept', messages: [] }),
     )
     const text = decision.messages.at(-1).content[0].text
     assert.match(text, /workspace-model/)
+  })
+})
+
+test('the reminder falls back to the session header cwd when the workingDirectory service is unusable', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  for (const directory of [home, workspace]) mkdirSync(join(directory, '.dsh'), { recursive: true })
+  writeFileSync(
+    join(home, '.dsh', 'pstack-models.json'),
+    JSON.stringify({ version: 1, routes: { 'feature, refactoring': { provider: 'p', model: 'user-wide-model', reasoning_effort: 'high' } } }),
+  )
+  writeFileSync(
+    join(workspace, '.dsh', 'pstack-models.json'),
+    JSON.stringify({ version: 1, routes: { 'feature, refactoring': { provider: 'p', model: 'workspace-model', reasoning_effort: 'high' } } }),
+  )
+  const agent = { session: { ...sessionWith([run('on')]), header: { cwd: workspace } } }
+  const brokenServices = [
+    () => undefined,
+    () => { throw new Error('workingDirectory is not declared') },
+    () => ({ get: () => undefined }),
+  ]
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    for (const getWorkingDirectory of brokenServices) {
+      const decision = await preStepWith(getWorkingDirectory)(
+        { agent, step: 1, signal: { aborted: false } },
+        async () => ({ kind: 'accept', messages: [] }),
+      )
+      const text = decision.messages.at(-1).content[0].text
+      assert.match(text, /workspace-model/)
+      assert.doesNotMatch(text, /user-wide-model/)
+    }
   })
 })
