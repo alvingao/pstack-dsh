@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
@@ -32,7 +32,7 @@ function agentWith(events) {
 const run = args => ({ type: 'command/run', data: { name: 'pstack-mode', args } })
 const next = messages => async () => ({ kind: 'enter', messages })
 
-test('apply registers the provider and the pstack-mode command', async () => {
+test('apply registers the provider and the pstack-mode command', async t => {
   const { provider, command } = harness()
   const list = await provider.list()
   assert.equal(list.length, 60)
@@ -42,6 +42,7 @@ test('apply registers the provider and the pstack-mode command', async () => {
   assert.equal(definition.resourceBase.kind, 'directory')
   assert.equal(command.name, 'pstack-mode')
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
   mkdirSync(join(workspace, '.dsh'))
   writeFileSync(join(workspace, '.dsh', 'pstack-models.json'), JSON.stringify({
     version: 1,
@@ -60,12 +61,13 @@ test('apply registers the provider and the pstack-mode command', async () => {
   assert.equal(command.handler({ agent: agentWith([]), rawInput: 'garbage' }).kind, 'error')
 })
 
-test('the role routes sit between the injected header and the skill body', async () => {
+test('the role routes sit between the injected header and the skill body', async t => {
   const { provider } = harness()
   const list = await provider.list()
   const skill = list.find(candidate => candidate.name === 'poteto-mode')
   const definitions = [await provider.get(skill)]
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
   mkdirSync(join(workspace, '.dsh'))
   writeFileSync(join(workspace, '.dsh', 'pstack-models.json'), JSON.stringify({
     version: 1,

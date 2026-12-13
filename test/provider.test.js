@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -63,8 +63,9 @@ test('renders a fallback when the route file is absent', () => {
   assert.match(text, /inherit/)
 })
 
-test('renders role routes, panel seats, and inherit-parent', () => {
+test('renders role routes, panel seats, and inherit-parent', t => {
   const directory = mkdtempSync(join(tmpdir(), 'pstack-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = join(directory, 'pstack-models.json')
   writeFileSync(file, JSON.stringify({
     version: 1,
@@ -85,9 +86,11 @@ test('renders role routes, panel seats, and inherit-parent', () => {
   assert.match(text, /Budget: large/)
 })
 
-test('a workspace route file wins over a user-wide one', async () => {
+test('a workspace route file wins over a user-wide one', async t => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const directory = mkdtempSync(join(tmpdir(), 'pstack-ws-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
   const expected = join(directory, '.dsh', 'pstack-models.json')
   assert.equal(workspaceRoutesFile(directory), expected)
   const userWide = join(home, '.dsh', 'pstack-models.json')
@@ -101,8 +104,9 @@ test('a workspace route file wins over a user-wide one', async () => {
   })
 })
 
-test('malformed route files fall back without throwing', () => {
+test('malformed route files fall back without throwing', t => {
   const directory = mkdtempSync(join(tmpdir(), 'pstack-bad-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = join(directory, 'pstack-models.json')
   writeFileSync(file, '{not json')
   assert.match(renderRoutes(file), /No readable/)

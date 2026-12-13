@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -71,9 +71,11 @@ test('the reminder carries the DSH harness pointer and the compact tool mapping'
   assert.match(text, /todo_write/)
 })
 
-test('the reminder reads the workspace route file', async () => {
+test('the reminder reads the workspace route file', async t => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
   mkdirSync(join(workspace, '.dsh'), { recursive: true })
   writeFileSync(
     join(workspace, '.dsh', 'pstack-models.json'),
@@ -92,9 +94,11 @@ test('the reminder reads the workspace route file', async () => {
   })
 })
 
-test('the reminder falls back to the session header cwd when the workingDirectory service is unusable', async () => {
+test('the reminder falls back to the session header cwd when the workingDirectory service is unusable', async t => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
   for (const directory of [home, workspace]) mkdirSync(join(directory, '.dsh'), { recursive: true })
   writeFileSync(
     join(home, '.dsh', 'pstack-models.json'),
