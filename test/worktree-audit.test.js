@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
@@ -36,6 +36,39 @@ function tempDir(t, prefix) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
+}
+
+// Every command worktree-audit.sh runs from PATH. zstd and node stay out on
+// purpose: they are the script's optional decompressors, and CI images ship
+// them in the same directories as git, so a hardcoded /usr/bin PATH leaks
+// them in.
+const auditUtilities = ['git', 'sed', 'head', 'awk', 'stat', 'date', 'du', 'grep', 'mktemp', 'rm', 'sort', 'ls']
+
+function resolveOnPath(tool) {
+  for (const dir of process.env.PATH.split(delimiter)) {
+    if (!dir) continue
+    const candidate = join(dir, tool)
+    try {
+      accessSync(candidate, constants.X_OK)
+      return realpathSync(candidate)
+    } catch {}
+  }
+  return null
+}
+
+// A PATH holding only the audit's own utilities, so a test pins which
+// decompressor fallback runs regardless of what the host image ships.
+function isolatedBin(t, { includeNode = false } = {}) {
+  const binDir = tempDir(t, 'pstack-audit-bin-')
+  for (const tool of auditUtilities) {
+    const resolved = resolveOnPath(tool)
+    assert.ok(resolved, `worktree-audit.sh needs ${tool}, which is not on PATH`)
+    symlinkSync(resolved, join(binDir, tool))
+  }
+  const jq = resolveOnPath('jq')
+  if (jq) symlinkSync(jq, join(binDir, 'jq'))
+  if (includeNode) symlinkSync(process.execPath, join(binDir, 'node'))
+  return binDir
 }
 
 function git(repo, ...args) {
@@ -96,15 +129,13 @@ test('plaintext .jsonl main-checkout session logs match without any decompressor
   const worktree = join(base, 'wt')
   makeGitRepo(repo, worktree)
   writeSession(home, projectKey(repo), 'session.v4.jsonl', `{"type":"session/start","cwd":"${worktree}"}\n`)
-  const output = runAudit(repo, { HOME: home, PATH: '/usr/bin:/bin' })
+  const output = runAudit(repo, { HOME: home, PATH: isolatedBin(t) })
   assertVerifyRecentChat(output, worktree)
 })
 
 test('.jsonl.zstd main-checkout session logs match through Node zlib without the zstd CLI', t => {
   const base = tempDir(t, 'pstack-audit-')
   const home = tempDir(t, 'pstack-audit-home-')
-  const nodeBin = tempDir(t, 'pstack-audit-bin-')
-  symlinkSync(process.execPath, join(nodeBin, 'node'))
   const repo = join(base, 'repo')
   const worktree = join(base, 'wt')
   makeGitRepo(repo, worktree)
@@ -120,7 +151,7 @@ test('.jsonl.zstd main-checkout session logs match through Node zlib without the
       zlib.zstdCompressSync(Buffer.from(`{"type":"user_message","cwd":"${worktree}"}\n`)),
     ]),
   )
-  const output = runAudit(repo, { HOME: home, PATH: `${nodeBin}:/usr/bin:/bin` })
+  const output = runAudit(repo, { HOME: home, PATH: isolatedBin(t, { includeNode: true }) })
   assertVerifyRecentChat(output, worktree)
 })
 
@@ -132,6 +163,17 @@ test('space-containing repo and worktree paths work end to end', t => {
   makeGitRepo(repo, worktree)
   writeSession(home, projectKey(worktree), 'session.v4.jsonl', '{"type":"session/start"}\n')
   writeSession(home, projectKey(repo), 'session.v4.jsonl', `{"type":"session/start","cwd":"${worktree}"}\n`)
+  const output = runAudit(repo, { HOME: home })
+  assertVerifyRecentChat(output, worktree)
+})
+
+test('worktree paths ending in a space stay intact through the audit pipeline', t => {
+  const base = tempDir(t, 'pstack-audit-')
+  const home = tempDir(t, 'pstack-audit-home-')
+  const repo = join(base, 'repo')
+  const worktree = join(base, 'wt-trailing-space ')
+  makeGitRepo(repo, worktree)
+  writeSession(home, projectKey(worktree), 'session.v4.jsonl', '{"type":"session/start"}\n')
   const output = runAudit(repo, { HOME: home })
   assertVerifyRecentChat(output, worktree)
 })
@@ -150,7 +192,7 @@ test('unchecked .jsonl.zstd logs warn and never downgrade the bucket to safe', t
   )
   const result = spawnSync('/bin/bash', [auditScript, '-b', 'main', repo], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, PATH: '/usr/bin:/bin' },
+    env: { ...process.env, HOME: home, PATH: isolatedBin(t) },
   })
   assert.equal(result.status, 0)
   assert.match(result.stderr, /warn: neither the zstd CLI nor Node zlib zstd is available/)
