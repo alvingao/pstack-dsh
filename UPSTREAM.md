@@ -30,7 +30,7 @@ These files hold upstream prose plus a DSH adaptation. A sync must merge upstrea
 - History and memory skills: `skills/recall/SKILL.md`, `skills/reflect/SKILL.md`, `skills/show-me-your-work/SKILL.md`, `skills/automate-me/SKILL.md`
 - Verification skills: `skills/create-verification-skill/SKILL.md`, `skills/maintain-verification-skill/SKILL.md`, `skills/no-prose/SKILL.md`
 - `skills/make-bot-ui/SKILL.md` (marked Cursor-only)
-- `skills/poteto-mode/playbooks/`: `bug-fix.md`, `feature.md`, `refactoring.md`, `perf-issue.md`, `hillclimb.md`, `eval.md`, `shipping.md`, `autopilot-full.md`, `session-pickup.md`, `worktree-cleanup.md`, `opening-a-pr.md`, `autonomous-run.md`, `authoring-a-skill.md`, `visual-parity.md`
+- `skills/poteto-mode/playbooks/`: `bug-fix.md`, `feature.md`, `refactoring.md`, `perf-issue.md`, `hillclimb.md`, `eval.md`, `shipping.md`, `autopilot-full.md`, `session-pickup.md`, `pause-safely.md`, `worktree-cleanup.md`, `opening-a-pr.md`, `autonomous-run.md`, `authoring-a-skill.md`, `visual-parity.md`
 - `agents/poteto-agent.md`, `agents/comment-sicko.md`
 - `docs/guide/*.md` (banner, paths, model/mode/cloud substitutions)
 

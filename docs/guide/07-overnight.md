@@ -75,7 +75,7 @@ For a quick status instead of an audit, run [`/ketchup`](../../skills/ketchup/SK
 
 The contract above drives one task to one finish condition. Some nights hold more, a queue of independent changes or a whole program. Two playbooks and one skill scale the same trust up.
 
-[Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) runs a queue of independent PRs to merged. Each PR gets one owner agent that carries it from build through merge, and no owner merges on its own verdict. A swarm of fresh verifiers checks the owner's code-ready head. A later rebase or minor fix gets one fresh verifier, and only new behavior or a large new diff calls the full swarm again. Only a clean verdict on the patch that merges authorizes the merge:
+[Autopilot-full](../../skills/poteto-mode/playbooks/autopilot-full.md) runs a queue of independent PRs to merged through flat root-led orchestration. DSH caps `subagent` delegation depth at 1, so a delegated agent cannot spawn nested subagents. For each PR, the root lead spawns isolated build workers, independent verifiers, and fixers directly instead of assigning a per-PR owner agent. No implementing worker merges on its own verdict. A swarm of fresh verifiers checks the build worker's code-ready head. A later rebase or minor fix gets one fresh verifier, and only new behavior or a large new diff calls the full swarm again. Only a clean verdict on the patch that merges authorizes the merge:
 
 ```text
 /poteto-mode full autopilot on this queue. each item is independent. i want them merged by morning.
@@ -95,7 +95,7 @@ A whole program, such as a migration across many packages, has no playbook of it
 
 ## Run many projects in parallel
 
-A DSH workspace holds one coordinator session with a persistent thread. The coordinator doesn't write code. It directs subagents, which run asynchronously in-process, so the work continues while DSH is running. Start your prompts to the coordinator with `/poteto-mode`, and the subagents it spawns follow the playbooks. Each agent it starts reads [`worker.md`](../../skills/poteto-mode/worker.md) first, so workers hold to the kickoff's bar, decide reversible calls instead of asking you, and open PRs ready for review.
+A DSH workspace holds one coordinator session with a persistent thread. The coordinator doesn't write code. It directs subagents, which run asynchronously in-process, so the work continues while DSH is running. Start your prompts to the coordinator with `/poteto-mode`. Because DSH caps `subagent` delegation depth at 1, the coordinator session runs the playbooks itself and spawns leaf subagents directly. Each leaf subagent reads [`worker.md`](../../skills/poteto-mode/worker.md) first, so workers hold to the kickoff's bar, decide reversible calls instead of asking you, and open PRs ready for review.
 
 A few habits help:
 

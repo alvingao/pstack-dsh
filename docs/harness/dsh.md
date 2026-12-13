@@ -74,10 +74,12 @@ DeepSeek reasoning efforts are model-owned. A model may expose `off`, `low`, `hi
 | `~/.cursor/skills/` | `~/.dsh/skills/` |
 | `~/.cursor/rules/pstack-models.mdc` | `.dsh/pstack-models.json` (workspace) or `~/.dsh/pstack-models.json` (user-wide) |
 | `.cursor/worktrees/` | Any path you choose; `git worktree` owns it |
-| `~/.cursor/projects/<slug>/agent-transcripts/` | `~/.dsh/sessions/--<workspace path with / as ->--/session-<uuid>/session.v4.jsonl.zstd`, decompress with `zstd -dc` |
+| `~/.cursor/projects/<slug>/agent-transcripts/` | `~/.dsh/sessions/<projectKey>/<session-id>/session*.jsonl.zstd` (default) or `session*.jsonl` (plaintext) |
 | `~/\.cursor/plugins/` | The installed plugin package, or `~/.dsh/profiles/<profile>/node_modules/` |
 
-DSH session logs are compressed and are not guaranteed to be human-readable without `zstd`. When a step depends on reading a transcript and the log is unavailable, write `Skipped on DSH: <step>. <reason>.` and continue from the live state.
+DSH computes `<projectKey>` from the workspace path. It collapses runs of `/`, `\`, and `:` into `-`, keeps `[A-Za-z0-9._-]` except `~`, and escapes other UTF-16 code units as `~XXXX` uppercase hex. It then strips leading `-` characters, falls back to `"root"` when empty, truncates to 251 characters, and wraps the result in `--...--`.
+
+Session logs are `session*.jsonl.zstd` under default zstd compression, or plaintext `session*.jsonl` when `compression` is `"none"`. Compressed logs store multiple concatenated zstd frames. Read them with `zstd -dc` or a Node `zlib.zstdDecompressSync` frame loop. When a step depends on reading a transcript and the log is unavailable or unreadable, write `Skipped on DSH: <step>. <reason>.` and continue from the live state.
 
 ## Cursor-only features
 
