@@ -14,7 +14,7 @@ pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它�
 
 ## DSH 映射
 
-插件会在每个加载的技能前附上 DeepSeek Harness 说明，把 Cursor 的工具、子代理字段、路径和模型 slug 映射到 DSH。完整说明见 `docs/harness/dsh.md`。
+插件会在每个加载的技能前附上 DeepSeek Harness 标头与当前角色路由，把 Cursor 的工具、子代理字段、路径和模型 slug 映射到 DSH。完整说明见 `docs/harness/dsh.md`。
 
 - 子代理使用 `subagent`；没有 `subagent_type`、`readonly`、`run_in_background` 或 `environment` 字段。
 - 隔离使用 `git worktree`，不再有 Cursor cloud agents。
