@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-/** Fail when Cursor-only vocabulary or nonexistent subagent fields survive. */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const patterns = [
+const cursorOnlyRules = [
   [/~?\/?\.cursor\//, 'Cursor path'],
   [/\bsubagent_type\b/, 'Cursor subagent field'],
   [/\brun_in_background\b/, 'Cursor subagent field'],
@@ -14,20 +13,23 @@ const patterns = [
   [/\bgrok-[-\w.]*/, 'Cursor model slug'],
   [/cursor-team-kit/, 'cursor-team-kit command'],
   [/\bCustom Mode/, 'Custom Mode'],
-  [/(?:^|[\s`('"])\/loop\b/, 'Cursor /loop command'],
+  [/(?:^|[\s`('"\[*])\/loop\b/, 'Cursor /loop command'],
   [/\bAskQuestion\b/, 'Cursor AskQuestion tool'],
   [/root agent's store/i, 'Cursor root agent store'],
-  [/\bProject worker\b/, 'Cursor Project worker'],
-  [/(?:^|[\s`('"])\/in-cloud\b/, 'Cursor /in-cloud command'],
-  [/(?:^|[\s`('"])\/deslop\b/, 'Cursor /deslop command'],
+  [/\bProject worker\b/i, 'Cursor Project worker'],
+  [/(?:^|[\s`('"\[*])\/in-cloud\b/, 'Cursor /in-cloud command'],
+  [/(?:^|[\s`('"\[*])\/deslop\b/, 'Cursor /deslop command'],
   [/agent-transcripts/, 'Cursor agent-transcripts path'],
 ]
 
-// DSH's `subagent` has no working-directory parameter, so prose that passes or
-// sets a `cwd` for a child documents a field that does not exist. No allowlist
-// applies here: docs/harness/dsh.md may map real Cursor vocabulary, but it
-// must never reintroduce this.
-const cwdPattern = /`cwd`/
+const subagentCwdRules = [
+  /\boptional\s+`?cwd`?\b/i,
+  /\bpass[^\n]*?\b`?cwd`?\b/i,
+  /\b(?:child'?s|its)\s+`?cwd`?\b/i,
+  /\bunless\s+`?cwd`?\s+is\s+set\b/i,
+  /\bsubagent[^\n]*?\bcwd\b/i,
+  /(?:\bcwd\s*[:=]\s*["'`<]|"cwd"\s*:)/,
+]
 
 const allow = new Set([
   'skills/make-bot-ui/SKILL.md',
@@ -48,7 +50,7 @@ export function checkAdaptation(rootDir) {
       const rel = relative(rootDir, file)
       if (allow.has(rel) || (!rel.endsWith('.md') && !rel.endsWith('.sh'))) continue
       const text = readFileSync(file, 'utf8')
-      for (const [pattern, label] of patterns) {
+      for (const [pattern, label] of cursorOnlyRules) {
         if (pattern.test(text)) hits.push(`${rel}: ${label}`)
       }
     }
@@ -57,14 +59,17 @@ export function checkAdaptation(rootDir) {
     for (const file of walk(join(rootDir, directory))) {
       const rel = relative(rootDir, file)
       if (!rel.endsWith('.md')) continue
-      if (cwdPattern.test(readFileSync(file, 'utf8'))) hits.push(`${rel}: DSH subagent has no cwd parameter`)
+      const text = readFileSync(file, 'utf8')
+      if (subagentCwdRules.some(pattern => pattern.test(text))) {
+        hits.push(`${rel}: DSH subagent has no cwd parameter`)
+      }
     }
   }
   return hits
 }
 
 const invokedAsScript =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  process.argv[1] !== undefined && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))
 if (invokedAsScript) {
   const hits = checkAdaptation(fileURLToPath(new URL('..', import.meta.url)))
   if (hits.length > 0) {
@@ -72,6 +77,15 @@ if (invokedAsScript) {
     process.exitCode = 1
   } else {
     console.log('ok: no Cursor-only vocabulary outside the allowlist')
+  }
+}
+
+function canonicalPath(path) {
+  const resolved = resolve(path)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
   }
 }
 
@@ -85,6 +99,14 @@ function* walk(directory) {
   for (const entry of entries) {
     const path = join(directory, entry.name)
     if (entry.isDirectory()) yield* walk(path)
-    else if (statSync(path).isFile()) yield path
+    else if (isRegularFile(path)) yield path
+  }
+}
+
+function isRegularFile(path) {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
   }
 }

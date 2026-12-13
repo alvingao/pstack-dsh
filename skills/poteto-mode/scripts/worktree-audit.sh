@@ -28,7 +28,7 @@ cd "$repo" || exit 1
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
 
 # Main worktree is the first entry; everything else is a candidate.
-main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+main_wt=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
 
 if [ -z "$base" ]; then
 	for cand in "$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" origin/main origin/master; do
@@ -71,26 +71,118 @@ elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
 fi
 [ -s "$prs" ] || echo "[]" > "$prs"
 
-# DSH stores session logs under ~/.dsh/sessions/--<slug>--/, where slug is the
-# workspace path with the leading / dropped and each / a -. Session dirs are
-# session-<uuid> or a bare <uuid>, each holding session*.jsonl.zstd.
-slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
-main_sessions="$HOME/.dsh/sessions/--$slug--"
+# DSH stores session logs under ~/.dsh/sessions/<projectKey(cwd)>/<uuid>/,
+# where projectKey is DSH's exact encoding of the workspace path from
+# @deepseek-ai/dsh-session-persistence-jsonl. Session dirs hold
+# session*.jsonl (compression "none") or session*.jsonl.zstd.
+session_key() {
+	if command -v node >/dev/null 2>&1; then
+		node -e '
+let readable = "", sepRun = false
+const cwd = process.argv[1]
+for (let i = 0; i < cwd.length; i++) {
+  const code = cwd.charCodeAt(i), ch = String.fromCharCode(code)
+  if (ch === "/" || ch === "\\" || ch === ":") { if (!sepRun) readable += "-"; sepRun = true }
+  else if (ch !== "~" && /^[A-Za-z0-9._-]$/.test(ch)) { readable += ch; sepRun = false }
+  else { readable += "~" + code.toString(16).toUpperCase().padStart(4, "0"); sepRun = false }
+}
+process.stdout.write("--" + (readable.replace(/^-+/, "") || "root").slice(0, 251) + "--")
+' "$1"
+	else
+		printf '%s' "$1" | LC_ALL=C awk '
+BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
+{
+	readable = ""; sepRun = 0; n = length($0)
+	for (i = 1; i <= n; i++) {
+		ch = substr($0, i, 1); code = ord[ch]
+		if (code >= 192) {
+			if (code >= 240) { cp = code - 240; len = 3 }
+			else if (code >= 224) { cp = code - 224; len = 2 }
+			else { cp = code - 192; len = 1 }
+			for (j = 0; j < len; j++) {
+				cc = ord[substr($0, i + 1 + j, 1)]
+				cp = cp * 64 + (cc >= 128 && cc < 192 ? cc - 128 : 0)
+			}
+			i += len
+			if (cp > 65535) {
+				cp -= 65536
+				readable = readable "~" sprintf("%04X", 55296 + int(cp / 1024)) "~" sprintf("%04X", 56320 + (cp % 1024))
+			} else readable = readable "~" sprintf("%04X", cp)
+			sepRun = 0
+		} else if (ch == "/" || ch == "\\" || ch == ":") {
+			if (!sepRun) readable = readable "-"
+			sepRun = 1
+		} else if (ch ~ /^[A-Za-z0-9._-]$/) {
+			readable = readable ch
+			sepRun = 0
+		} else {
+			readable = readable "~" sprintf("%04X", code)
+			sepRun = 0
+		}
+	}
+	sub(/^-+/, "", readable)
+	if (readable == "") readable = "root"
+	if (length(readable) > 251) readable = substr(readable, 1, 251)
+	printf "--%s--\n", readable
+}'
+	fi
+}
+
+main_sessions="$HOME/.dsh/sessions/$(session_key "$main_wt")"
 now=$(date +%s)
 
-# A session logged under the main checkout's slug may have operated in any
-# worktree, so its log needs decompression to tell. Without zstd those logs
-# are skipped with one warning; the worktree's own session dirs still count.
-have_zstd=0
-command -v zstd >/dev/null 2>&1 && have_zstd=1
-if [ "$have_zstd" -eq 0 ] && [ -d "$main_sessions" ]; then
-	echo "warn: zstd not found; main-checkout session logs unchecked for worktree paths" >&2
+zstd_unchecked=0
+if command -v zstd >/dev/null 2>&1; then
+	zstd_cat() { zstd -dc "$1" 2>/dev/null; }
+elif command -v node >/dev/null 2>&1 \
+	&& node -e 'process.exit(typeof require("zlib").zstdDecompressSync === "function" ? 0 : 1)'; then
+	# DSH appends one zstd frame per write, so a log file is many concatenated
+	# frames. zstdDecompressSync stops after the first frame; walk the file with
+	# engine.bytesWritten instead. The stdout error handler exits cleanly on
+	# EPIPE when the reader (grep -Fq) quits after its first match.
+	zstd_cat() {
+		node -e 'const fs = require("fs"), zlib = require("zlib")
+process.stdout.on("error", () => process.exit(0))
+const buf = fs.readFileSync(process.argv[1])
+for (let off = 0; off < buf.length; ) {
+  const { buffer, engine } = zlib.zstdDecompressSync(buf.subarray(off), { info: true })
+  process.stdout.write(buffer)
+  if (!engine.bytesWritten) break
+  off += engine.bytesWritten
+}' "$1" 2>/dev/null
+	}
+else
+	zstd_cat() { return 1; }
+	if [ -d "$main_sessions" ] && ls "$main_sessions"/*/session*.jsonl.zstd >/dev/null 2>&1; then
+		echo "warn: neither the zstd CLI nor Node zlib zstd is available; main-checkout session logs unchecked" >&2
+		zstd_unchecked=1
+	fi
 fi
+
+# In DSH's JSONL logs a worktree path is terminated by "/" (something inside
+# the worktree) or a quote, so glint-482 does not match glint-482-r37.
+log_mentions_worktree() {
+	case "$1" in
+	*.jsonl.zstd) zstd_cat "$1" | grep -Fq -e "$2/" -e "$2\"" ;;
+	*.jsonl) grep -Fq -e "$2/" -e "$2\"" "$1" 2>/dev/null ;;
+	*) return 1 ;;
+	esac
+}
+
+latest_session_mtime() {
+	local latest=0 ts f
+	for f in "$1"/*/session*.jsonl "$1"/*/session*.jsonl.zstd; do
+		[ -f "$f" ] || continue
+		ts=$(file_mtime "$f")
+		[ -n "$ts" ] && [ "$ts" -gt "$latest" ] && latest=$ts
+	done
+	echo "$latest"
+}
 
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 
-git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r wt; do
 	[ "$wt" = "$main_wt" ] && continue
 
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
@@ -121,26 +213,14 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	# Most recent DSH chat that operated in this worktree. A log under the
-	# worktree's own slug ran directly in it, so its mtime counts without
-	# decompression. A log under the main checkout's slug counts only when it
-	# mentions the worktree path followed by "/" or a quote, so glint-482 does
-	# not match glint-482-r37.
-	last="-"; last_ts=0
-	wt_slug=$(printf '%s' "$wt" | sed 's#^/##; s#/#-#g')
-	for f in "$HOME/.dsh/sessions/--$wt_slug--"/*/session*.jsonl.zstd; do
+	last_ts=$(latest_session_mtime "$HOME/.dsh/sessions/$(session_key "$wt")")
+	for f in "$main_sessions"/*/session*.jsonl "$main_sessions"/*/session*.jsonl.zstd; do
 		[ -f "$f" ] || continue
+		log_mentions_worktree "$f" "$wt" || continue
 		ts=$(file_mtime "$f")
 		[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
 	done
-	if [ "$have_zstd" -eq 1 ]; then
-		for f in "$main_sessions"/*/session*.jsonl.zstd; do
-			[ -f "$f" ] || continue
-			zstd -dc "$f" 2>/dev/null | grep -Fq -e "${wt}/" -e "${wt}\"" || continue
-			ts=$(file_mtime "$f")
-			[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
-		done
-	fi
+	last="-"
 	if [ "$last_ts" -gt 0 ]; then
 		day=$(fmt_day "$last_ts" 2>/dev/null)
 		[ -n "$day" ] && last=$day
@@ -150,7 +230,8 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	case "$dirty" in wip:*) bucket=hold-wip ;; *)
 		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
 			if [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then
+				[ "$zstd_unchecked" -eq 1 ] && bucket=review || bucket=safe
 			else bucket=review; fi ;;
 		esac ;;
 	esac
