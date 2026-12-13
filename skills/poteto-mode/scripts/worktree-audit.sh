@@ -50,9 +50,11 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 || { echo "error
 # GNU coreutils (Linux, Homebrew gnubin) reads `stat -f` as file system status
 # and `date -r` as a file, so pick the stat and date flags once.
 if stat -c %Y / >/dev/null 2>&1; then
-	stat_fmt=(-c '%Y %n'); fmt_day() { date -d "@$1" '+%Y-%m-%d'; }
+	file_mtime() { stat -c %Y "$1" 2>/dev/null; }
+	fmt_day() { date -d "@$1" '+%Y-%m-%d'; }
 else
-	stat_fmt=(-f '%m %N'); fmt_day() { date -r "$1" '+%Y-%m-%d'; }
+	file_mtime() { stat -f %m "$1" 2>/dev/null; }
+	fmt_day() { date -r "$1" '+%Y-%m-%d'; }
 fi
 
 # PR state by branch, fetched once as [{number, state, head}] with a lowercase
@@ -69,10 +71,21 @@ elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
 fi
 [ -s "$prs" ] || echo "[]" > "$prs"
 
-# Transcripts dir: ~/.cursor/projects/<slugified-repo-path>/agent-transcripts.
+# DSH stores session logs under ~/.dsh/sessions/--<slug>--/, where slug is the
+# workspace path with the leading / dropped and each / a -. Session dirs are
+# session-<uuid> or a bare <uuid>, each holding session*.jsonl.zstd.
 slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
-transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
+main_sessions="$HOME/.dsh/sessions/--$slug--"
 now=$(date +%s)
+
+# A session logged under the main checkout's slug may have operated in any
+# worktree, so its log needs decompression to tell. Without zstd those logs
+# are skipped with one warning; the worktree's own session dirs still count.
+have_zstd=0
+command -v zstd >/dev/null 2>&1 && have_zstd=1
+if [ "$have_zstd" -eq 0 ] && [ -d "$main_sessions" ]; then
+	echo "warn: zstd not found; main-checkout session logs unchecked for worktree paths" >&2
+fi
 
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
@@ -108,14 +121,29 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	# Most recent chat whose transcript operated in this worktree. Match path
-	# followed by "/" or a quote so glint-482 does not match glint-482-r37.
+	# Most recent DSH chat that operated in this worktree. A log under the
+	# worktree's own slug ran directly in it, so its mtime counts without
+	# decompression. A log under the main checkout's slug counts only when it
+	# mentions the worktree path followed by "/" or a quote, so glint-482 does
+	# not match glint-482-r37.
 	last="-"; last_ts=0
-	if [ -d "$transcripts" ]; then
-		f=$(rg -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
-			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
-		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
-			last=$(fmt_day "$last_ts" 2>/dev/null); fi
+	wt_slug=$(printf '%s' "$wt" | sed 's#^/##; s#/#-#g')
+	for f in "$HOME/.dsh/sessions/--$wt_slug--"/*/session*.jsonl.zstd; do
+		[ -f "$f" ] || continue
+		ts=$(file_mtime "$f")
+		[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
+	done
+	if [ "$have_zstd" -eq 1 ]; then
+		for f in "$main_sessions"/*/session*.jsonl.zstd; do
+			[ -f "$f" ] || continue
+			zstd -dc "$f" 2>/dev/null | grep -Fq -e "${wt}/" -e "${wt}\"" || continue
+			ts=$(file_mtime "$f")
+			[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
+		done
+	fi
+	if [ "$last_ts" -gt 0 ]; then
+		day=$(fmt_day "$last_ts" 2>/dev/null)
+		[ -n "$day" ] && last=$day
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 

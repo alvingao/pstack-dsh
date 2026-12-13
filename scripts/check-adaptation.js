@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-/** Fail when Cursor-only vocabulary survives outside its allowed places. */
+/** Fail when Cursor-only vocabulary or nonexistent subagent fields survive. */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
 const patterns = [
   [/~?\/?\.cursor\//, 'Cursor path'],
   [/\bsubagent_type\b/, 'Cursor subagent field'],
@@ -15,7 +14,21 @@ const patterns = [
   [/\bgrok-[-\w.]*/, 'Cursor model slug'],
   [/cursor-team-kit/, 'cursor-team-kit command'],
   [/\bCustom Mode/, 'Custom Mode'],
+  [/(?:^|[\s`('"])\/loop\b/, 'Cursor /loop command'],
+  [/\bAskQuestion\b/, 'Cursor AskQuestion tool'],
+  [/root agent's store/i, 'Cursor root agent store'],
+  [/\bProject worker\b/, 'Cursor Project worker'],
+  [/(?:^|[\s`('"])\/in-cloud\b/, 'Cursor /in-cloud command'],
+  [/(?:^|[\s`('"])\/deslop\b/, 'Cursor /deslop command'],
+  [/agent-transcripts/, 'Cursor agent-transcripts path'],
 ]
+
+// DSH's `subagent` has no working-directory parameter, so prose that passes or
+// sets a `cwd` for a child documents a field that does not exist. No allowlist
+// applies here: docs/harness/dsh.md may map real Cursor vocabulary, but it
+// must never reintroduce this.
+const cwdPattern = /`cwd`/
+
 const allow = new Set([
   'skills/make-bot-ui/SKILL.md',
   'docs/harness/dsh.md',
@@ -27,22 +40,39 @@ const allow = new Set([
   'docs/DETAIL.md',
   'docs/DETAIL.zh.md',
 ])
-const hits = []
-for (const directory of ['skills', 'agents', 'docs/guide']) {
-  for (const file of walk(join(root, directory))) {
-    const rel = relative(root, file)
-    if (allow.has(rel) || !rel.endsWith('.md')) continue
-    const text = readFileSync(file, 'utf8')
-    for (const [pattern, label] of patterns) {
-      if (pattern.test(text)) hits.push(`${rel}: ${label}`)
+
+export function checkAdaptation(rootDir) {
+  const hits = []
+  for (const directory of ['skills', 'agents', 'docs/guide', 'scripts']) {
+    for (const file of walk(join(rootDir, directory))) {
+      const rel = relative(rootDir, file)
+      if (allow.has(rel) || (!rel.endsWith('.md') && !rel.endsWith('.sh'))) continue
+      const text = readFileSync(file, 'utf8')
+      for (const [pattern, label] of patterns) {
+        if (pattern.test(text)) hits.push(`${rel}: ${label}`)
+      }
     }
   }
+  for (const directory of ['skills', 'agents', 'docs']) {
+    for (const file of walk(join(rootDir, directory))) {
+      const rel = relative(rootDir, file)
+      if (!rel.endsWith('.md')) continue
+      if (cwdPattern.test(readFileSync(file, 'utf8'))) hits.push(`${rel}: DSH subagent has no cwd parameter`)
+    }
+  }
+  return hits
 }
-if (hits.length > 0) {
-  for (const hit of hits) console.error(`FAIL ${hit}`)
-  process.exitCode = 1
-} else {
-  console.log('ok: no Cursor-only vocabulary outside the allowlist')
+
+const invokedAsScript =
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (invokedAsScript) {
+  const hits = checkAdaptation(fileURLToPath(new URL('..', import.meta.url)))
+  if (hits.length > 0) {
+    for (const hit of hits) console.error(`FAIL ${hit}`)
+    process.exitCode = 1
+  } else {
+    console.log('ok: no Cursor-only vocabulary outside the allowlist')
+  }
 }
 
 function* walk(directory) {
