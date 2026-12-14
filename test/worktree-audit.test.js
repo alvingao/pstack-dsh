@@ -93,6 +93,14 @@ function writeSession(home, key, fileName, content) {
   writeFileSync(join(directory, fileName), content)
 }
 
+function sessionHeader(cwd) {
+  return `${JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1700000000000, cwd })}\n`
+}
+
+function toolCallRecord(name, args, seq = 1) {
+  return `${JSON.stringify({ type: 'tool/call', seq, data: { name, arguments: JSON.stringify(args) } })}\n`
+}
+
 function runAudit(repo, env) {
   return execFileSync('/bin/bash', [auditScript, '-b', 'main', repo], {
     encoding: 'utf8',
@@ -100,10 +108,14 @@ function runAudit(repo, env) {
   })
 }
 
-function assertVerifyRecentChat(output, worktree) {
+function findAuditRow(output, worktree) {
   const row = output.split('\n').find(line => line.endsWith(`\t${worktree}`))
   assert.ok(row, `no row for ${worktree}\n${output}`)
-  const columns = row.split('\t')
+  return row.split('\t')
+}
+
+function assertVerifyRecentChat(output, worktree) {
+  const columns = findAuditRow(output, worktree)
   assert.equal(columns[2], 'YES', 'the row would otherwise bucket as safe')
   assert.match(columns[6], /^\d{4}-\d{2}-\d{2}$/, 'LAST_CHAT is a date')
   assert.equal(columns[7], 'verify-recent-chat')
@@ -117,23 +129,54 @@ test('special-character and unicode paths match their DSH projectKey sessions', 
   const repo = join(base, 'proj@1')
   const worktree = join(base, '仓库-wt')
   makeGitRepo(repo, worktree)
-  writeSession(home, projectKey(worktree), 'session.v4.jsonl', '{"type":"session/start"}\n')
+  writeSession(home, projectKey(worktree), 'session.v4.jsonl', sessionHeader(worktree))
   const output = runAudit(repo, { HOME: home })
   assertVerifyRecentChat(output, worktree)
 })
 
-test('plaintext .jsonl main-checkout session logs match without any decompressor', t => {
+test('plaintext .jsonl main-checkout session logs match real DSH JSON-in-JSON tool calls without prefix-matching siblings', t => {
   const base = tempDir(t, 'pstack-audit-')
   const home = tempDir(t, 'pstack-audit-home-')
   const repo = join(base, 'repo')
-  const worktree = join(base, 'wt')
-  makeGitRepo(repo, worktree)
-  writeSession(home, projectKey(repo), 'session.v4.jsonl', `{"type":"session/start","cwd":"${worktree}"}\n`)
+  const active = join(base, 'wt')
+  const sibling = join(base, 'wt-2')
+  makeGitRepo(repo, active)
+  git(repo, 'worktree', 'add', sibling, '-b', 'wt-2')
+  writeSession(
+    home,
+    projectKey(repo),
+    'session.v4.jsonl',
+    sessionHeader(repo) + toolCallRecord('bash', { command: 'git status', workdir: active }),
+  )
   const output = runAudit(repo, { HOME: home, PATH: isolatedBin(t) })
-  assertVerifyRecentChat(output, worktree)
+  assertVerifyRecentChat(output, active)
+  const siblingColumns = findAuditRow(output, sibling)
+  assert.equal(siblingColumns[6], '-')
+  assert.equal(siblingColumns[7], 'safe')
 })
 
-test('.jsonl.zstd main-checkout session logs match through Node zlib without the zstd CLI', t => {
+test('JSON-in-JSON tool call referencing a longer sibling name does not falsely match its prefix worktree', t => {
+  const base = tempDir(t, 'pstack-audit-')
+  const home = tempDir(t, 'pstack-audit-home-')
+  const repo = join(base, 'repo')
+  const prefixWt = join(base, 'wt')
+  const siblingWt = join(base, 'wt-2')
+  makeGitRepo(repo, prefixWt)
+  git(repo, 'worktree', 'add', siblingWt, '-b', 'wt-2')
+  writeSession(
+    home,
+    projectKey(repo),
+    'session.v4.jsonl',
+    sessionHeader(repo) + toolCallRecord('bash', { command: 'git status', workdir: siblingWt }),
+  )
+  const output = runAudit(repo, { HOME: home, PATH: isolatedBin(t) })
+  assertVerifyRecentChat(output, siblingWt)
+  const prefixColumns = findAuditRow(output, prefixWt)
+  assert.equal(prefixColumns[6], '-')
+  assert.equal(prefixColumns[7], 'safe')
+})
+
+test('.jsonl.zstd main-checkout session logs match real DSH JSON-in-JSON tool calls through Node zlib without the zstd CLI', t => {
   const base = tempDir(t, 'pstack-audit-')
   const home = tempDir(t, 'pstack-audit-home-')
   const repo = join(base, 'repo')
@@ -147,8 +190,8 @@ test('.jsonl.zstd main-checkout session logs match through Node zlib without the
     projectKey(repo),
     'session.v4.jsonl.zstd',
     Buffer.concat([
-      zlib.zstdCompressSync(Buffer.from('{"type":"session/start"}\n')),
-      zlib.zstdCompressSync(Buffer.from(`{"type":"user_message","cwd":"${worktree}"}\n`)),
+      zlib.zstdCompressSync(Buffer.from(sessionHeader(repo))),
+      zlib.zstdCompressSync(Buffer.from(toolCallRecord('bash', { command: 'git status', workdir: worktree }))),
     ]),
   )
   const output = runAudit(repo, { HOME: home, PATH: isolatedBin(t, { includeNode: true }) })
@@ -161,8 +204,12 @@ test('space-containing repo and worktree paths work end to end', t => {
   const repo = join(base, 'repo with space')
   const worktree = join(base, 'wt with space')
   makeGitRepo(repo, worktree)
-  writeSession(home, projectKey(worktree), 'session.v4.jsonl', '{"type":"session/start"}\n')
-  writeSession(home, projectKey(repo), 'session.v4.jsonl', `{"type":"session/start","cwd":"${worktree}"}\n`)
+  writeSession(
+    home,
+    projectKey(repo),
+    'session.v4.jsonl',
+    sessionHeader(repo) + toolCallRecord('bash', { command: 'git status', workdir: worktree }),
+  )
   const output = runAudit(repo, { HOME: home })
   assertVerifyRecentChat(output, worktree)
 })
@@ -173,9 +220,56 @@ test('worktree paths ending in a space stay intact through the audit pipeline', 
   const repo = join(base, 'repo')
   const worktree = join(base, 'wt-trailing-space ')
   makeGitRepo(repo, worktree)
-  writeSession(home, projectKey(worktree), 'session.v4.jsonl', '{"type":"session/start"}\n')
+  writeSession(home, projectKey(worktree), 'session.v4.jsonl', sessionHeader(worktree))
   const output = runAudit(repo, { HOME: home })
   assertVerifyRecentChat(output, worktree)
+})
+
+test('symlinked repo and worktree paths match DSH sessions and never mark active worktrees safe', t => {
+  const base = tempDir(t, 'pstack-audit-')
+  const home = tempDir(t, 'pstack-audit-home-')
+  const realBase = join(base, 'real')
+  const linkBase = join(base, 'link')
+  const realRepo = join(realBase, 'repo')
+  const realMainRefWt = join(realBase, 'wt-main-ref')
+  const realOwnSessWt = join(realBase, 'wt-own-session')
+  makeGitRepo(realRepo, realMainRefWt)
+  git(realRepo, 'worktree', 'add', realOwnSessWt, '-b', 'wt-own')
+  symlinkSync(realBase, linkBase)
+
+  const linkRepo = join(linkBase, 'repo')
+  const linkMainRefWt = join(linkBase, 'wt-main-ref')
+  const linkOwnSessWt = join(linkBase, 'wt-own-session')
+  writeSession(
+    home,
+    projectKey(linkRepo),
+    'session.v4.jsonl',
+    sessionHeader(linkRepo) + toolCallRecord('bash', { command: 'git status', workdir: linkMainRefWt }),
+  )
+  writeSession(home, projectKey(linkOwnSessWt), 'session.v4.jsonl', sessionHeader(linkOwnSessWt))
+
+  const output = runAudit(linkRepo, { HOME: home })
+  assertVerifyRecentChat(output, realMainRefWt)
+  assertVerifyRecentChat(output, realOwnSessWt)
+
+  const rawBase = mkdtempSync(join(tmpdir(), 'pstack-audit-raw-'))
+  t.after(() => rmSync(rawBase, { recursive: true, force: true }))
+  const physBase = realpathSync(rawBase)
+  if (rawBase !== physBase) {
+    const macHome = tempDir(t, 'pstack-audit-mac-home-')
+    const physRepo = join(physBase, 'repo')
+    const physWt = join(physBase, 'wt')
+    const logicalWt = join(rawBase, 'wt')
+    makeGitRepo(physRepo, physWt)
+    writeSession(
+      macHome,
+      projectKey(physRepo),
+      'session.v4.jsonl',
+      sessionHeader(physRepo) + toolCallRecord('bash', { command: 'git status', workdir: logicalWt }),
+    )
+    const macOutput = runAudit(physRepo, { HOME: macHome })
+    assertVerifyRecentChat(macOutput, physWt)
+  }
 })
 
 test('unchecked .jsonl.zstd logs warn and never downgrade the bucket to safe', t => {
@@ -188,7 +282,9 @@ test('unchecked .jsonl.zstd logs warn and never downgrade the bucket to safe', t
     home,
     projectKey(repo),
     'session.v4.jsonl.zstd',
-    zlib.zstdCompressSync(Buffer.from(`{"type":"session/start","cwd":"${worktree}"}\n`)),
+    zlib.zstdCompressSync(
+      Buffer.from(sessionHeader(repo) + toolCallRecord('bash', { command: 'git status', workdir: worktree })),
+    ),
   )
   const result = spawnSync('/bin/bash', [auditScript, '-b', 'main', repo], {
     encoding: 'utf8',
@@ -196,9 +292,7 @@ test('unchecked .jsonl.zstd logs warn and never downgrade the bucket to safe', t
   })
   assert.equal(result.status, 0)
   assert.match(result.stderr, /warn: neither the zstd CLI nor Node zlib zstd is available/)
-  const row = result.stdout.split('\n').find(line => line.endsWith(`\t${worktree}`))
-  assert.ok(row, `no row for ${worktree}\n${result.stdout}`)
-  const columns = row.split('\t')
+  const columns = findAuditRow(result.stdout, worktree)
   assert.equal(columns[2], 'YES', 'the row would otherwise bucket as safe')
   assert.equal(columns[6], '-')
   assert.equal(columns[7], 'review')

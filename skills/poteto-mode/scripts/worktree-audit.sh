@@ -22,10 +22,43 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-repo="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
-[ -z "$repo" ] && { echo "not in a git repo; pass a repo path" >&2; exit 1; }
-cd "$repo" || exit 1
-git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
+if [ -n "${1:-}" ]; then
+	repo="$1"
+	cd "$repo" || exit 1
+	git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
+else
+	git rev-parse --git-dir >/dev/null 2>&1 || { echo "not in a git repo; pass a repo path" >&2; exit 1; }
+fi
+
+logical_dir=$(pwd -L)
+physical_dir=$(pwd -P)
+git_prefix=$(git rev-parse --show-prefix 2>/dev/null)
+if [ -n "$git_prefix" ]; then
+	git_prefix="${git_prefix%/}"
+	case "$physical_dir" in
+	*"/$git_prefix") physical_dir="${physical_dir%"/$git_prefix"}" ;;
+	esac
+	case "$logical_dir" in
+	*"/$git_prefix") logical_dir="${logical_dir%"/$git_prefix"}" ;;
+	*) logical_dir="$physical_dir" ;;
+	esac
+fi
+
+phys_pfx=""
+log_pfx=""
+if [ "$logical_dir" != "$physical_dir" ]; then
+	phys_pfx="$physical_dir"
+	log_pfx="$logical_dir"
+	while [ "${phys_pfx##*/}" = "${log_pfx##*/}" ] && [ -n "${log_pfx%/*}" ] && [ -n "${phys_pfx%/*}" ]; do
+		phys_pfx="${phys_pfx%/*}"
+		log_pfx="${log_pfx%/*}"
+	done
+fi
+
+macos_tmp_alias=0
+macos_var_alias=0
+[ -L /tmp ] && [ "$(cd /tmp 2>/dev/null && pwd -P)" = "/private/tmp" ] && macos_tmp_alias=1
+[ -L /var ] && [ "$(cd /var 2>/dev/null && pwd -P)" = "/private/var" ] && macos_var_alias=1
 
 # Main worktree is the first entry; everything else is a candidate.
 main_wt=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
@@ -128,7 +161,48 @@ BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
 	fi
 }
 
-main_sessions="$HOME/.dsh/sessions/$(session_key "$main_wt")"
+add_unique_alias() {
+	local cand="$1" existing
+	[ -z "$cand" ] && return
+	for existing in "${path_aliases[@]}"; do
+		[ "$existing" = "$cand" ] && return
+	done
+	path_aliases+=("$cand")
+}
+
+collect_path_aliases() {
+	local p="$1" alias
+	path_aliases=("$p")
+	if [ -n "$phys_pfx" ]; then
+		if [ "$p" = "$phys_pfx" ]; then
+			add_unique_alias "$log_pfx"
+		elif [ "${p#"$phys_pfx/"}" != "$p" ]; then
+			add_unique_alias "$log_pfx/${p#"$phys_pfx/"}"
+		fi
+	fi
+	for alias in "${path_aliases[@]}"; do
+		if [ "$macos_tmp_alias" -eq 1 ]; then
+			if [ "$alias" = "/private/tmp" ]; then
+				add_unique_alias "/tmp"
+			elif [ "${alias#/private/tmp/}" != "$alias" ]; then
+				add_unique_alias "/tmp/${alias#/private/tmp/}"
+			fi
+		fi
+		if [ "$macos_var_alias" -eq 1 ]; then
+			if [ "$alias" = "/private/var" ]; then
+				add_unique_alias "/var"
+			elif [ "${alias#/private/var/}" != "$alias" ]; then
+				add_unique_alias "/var/${alias#/private/var/}"
+			fi
+		fi
+	done
+}
+
+collect_path_aliases "$main_wt"
+main_session_dirs=()
+for p in "${path_aliases[@]}"; do
+	main_session_dirs+=("$HOME/.dsh/sessions/$(session_key "$p")")
+done
 now=$(date +%s)
 
 zstd_unchecked=0
@@ -153,18 +227,29 @@ for (let off = 0; off < buf.length; ) {
 	}
 else
 	zstd_cat() { return 1; }
-	if [ -d "$main_sessions" ] && ls "$main_sessions"/*/session*.jsonl.zstd >/dev/null 2>&1; then
-		echo "warn: neither the zstd CLI nor Node zlib zstd is available; main-checkout session logs unchecked" >&2
-		zstd_unchecked=1
-	fi
+	for d in "${main_session_dirs[@]}"; do
+		if [ -d "$d" ] && ls "$d"/*/session*.jsonl.zstd >/dev/null 2>&1; then
+			echo "warn: neither the zstd CLI nor Node zlib zstd is available; main-checkout session logs unchecked" >&2
+			zstd_unchecked=1
+			break
+		fi
+	done
 fi
 
 # In DSH's JSONL logs a worktree path is terminated by "/" (something inside
-# the worktree) or a quote, so glint-482 does not match glint-482-r37.
+# the worktree), a quote (top-level JSON string), or a backslash (JSON-in-JSON
+# escaped strings such as tool/call arguments ending in \" or \n), so
+# glint-482 does not match glint-482-r37.
 log_mentions_worktree() {
-	case "$1" in
-	*.jsonl.zstd) zstd_cat "$1" | grep -Fq -e "$2/" -e "$2\"" ;;
-	*.jsonl) grep -Fq -e "$2/" -e "$2\"" "$1" 2>/dev/null ;;
+	local file="$1" p
+	shift
+	local grep_args=()
+	for p in "$@"; do
+		grep_args+=(-e "$p/" -e "$p\"" -e "$p\\")
+	done
+	case "$file" in
+	*.jsonl.zstd) zstd_cat "$file" | grep -Fq "${grep_args[@]}" ;;
+	*.jsonl) grep -Fq "${grep_args[@]}" "$file" 2>/dev/null ;;
 	*) return 1 ;;
 	esac
 }
@@ -213,12 +298,19 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	last_ts=$(latest_session_mtime "$HOME/.dsh/sessions/$(session_key "$wt")")
-	for f in "$main_sessions"/*/session*.jsonl "$main_sessions"/*/session*.jsonl.zstd; do
-		[ -f "$f" ] || continue
-		log_mentions_worktree "$f" "$wt" || continue
-		ts=$(file_mtime "$f")
+	collect_path_aliases "$wt"
+	last_ts=0
+	for p in "${path_aliases[@]}"; do
+		ts=$(latest_session_mtime "$HOME/.dsh/sessions/$(session_key "$p")")
 		[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
+	done
+	for d in "${main_session_dirs[@]}"; do
+		for f in "$d"/*/session*.jsonl "$d"/*/session*.jsonl.zstd; do
+			[ -f "$f" ] || continue
+			log_mentions_worktree "$f" "${path_aliases[@]}" || continue
+			ts=$(file_mtime "$f")
+			[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
+		done
 	done
 	last="-"
 	if [ "$last_ts" -gt 0 ]; then
