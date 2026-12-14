@@ -24,11 +24,13 @@ These never come from upstream and can be edited freely:
 These files hold upstream prose plus a DSH adaptation. A sync must merge upstream's changes into them by hand; do not take either side wholesale.
 
 - Entry skills: `skills/poteto-mode/SKILL.md`, `skills/setup-pstack/SKILL.md`, `skills/poteto-help/SKILL.md`
+- `skills/poteto-mode/worker.md`, `skills/poteto-mode/scripts/worktree-audit.sh`
+- `skills/poteto-help/references/prompting.md`, `skills/poteto-help/references/recipes.md`
 - Delegation skills: `skills/arena/SKILL.md`, `skills/swarm/SKILL.md`, `skills/interrogate/SKILL.md`, `skills/how/SKILL.md`, `skills/no-comments/SKILL.md`
 - History and memory skills: `skills/recall/SKILL.md`, `skills/reflect/SKILL.md`, `skills/show-me-your-work/SKILL.md`, `skills/automate-me/SKILL.md`
 - Verification skills: `skills/create-verification-skill/SKILL.md`, `skills/maintain-verification-skill/SKILL.md`, `skills/no-prose/SKILL.md`
 - `skills/make-bot-ui/SKILL.md` (marked Cursor-only)
-- `skills/poteto-mode/playbooks/`: `bug-fix.md`, `feature.md`, `refactoring.md`, `perf-issue.md`, `hillclimb.md`, `eval.md`, `shipping.md`, `autopilot-full.md`, `session-pickup.md`, `worktree-cleanup.md`, `opening-a-pr.md`, `autonomous-run.md`, `authoring-a-skill.md`
+- `skills/poteto-mode/playbooks/`: `bug-fix.md`, `feature.md`, `refactoring.md`, `perf-issue.md`, `hillclimb.md`, `eval.md`, `shipping.md`, `autopilot-full.md`, `session-pickup.md`, `pause-safely.md`, `worktree-cleanup.md`, `opening-a-pr.md`, `autonomous-run.md`, `authoring-a-skill.md`, `visual-parity.md`
 - `agents/poteto-agent.md`, `agents/comment-sicko.md`
 - `docs/guide/*.md` (banner, paths, model/mode/cloud substitutions)
 

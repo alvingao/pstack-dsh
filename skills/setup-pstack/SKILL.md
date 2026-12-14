@@ -22,7 +22,7 @@ If the tool is missing entirely, say so, set every role to `inherit-parent`, and
 
 ### 2. Load current state
 
-If `<project>/.dsh/pstack-models.json` or `~/.dsh/pstack-models.json` exists, read it and treat its `budget` and `routes` as the current choices. The plugin prefers the user-wide file when both exist, so say which one you are updating. Keep every value the user chose. Drop a role key this skill does not define, and say which keys you dropped. Otherwise start from the defaults in step 5.
+If `<project>/.dsh/pstack-models.json` or `~/.dsh/pstack-models.json` exists, read it and treat its `budget` and `routes` as the current choices. Workspace `<project>/.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both, so say which one you are updating. Keep every value the user chose. Drop a role key this skill does not define, and say which keys you dropped. Otherwise start from the defaults in step 5.
 
 ### 3. Ask for a budget
 
@@ -67,7 +67,7 @@ Every written object needs `provider`, `model`, and `reasoning_effort`. Reject a
 
 ### 6. Choose where to save and write it
 
-Default to `<project>/.dsh/pstack-models.json`, which sits inside the workspace and needs no extra approval. Offer the user-wide `~/.dsh/pstack-models.json` when they want every workspace to share the routes; writing there is outside the workspace, so DSH asks for approval. The plugin prefers the user-wide file when both exist.
+Default to `<project>/.dsh/pstack-models.json`, which sits inside the workspace and needs no extra approval. Offer the user-wide `~/.dsh/pstack-models.json` when they want every workspace to share the routes; writing there is outside the workspace, so DSH asks for approval. Workspace `<project>/.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both.
 
 Write the chosen file with this shape, overwriting the whole file so re-runs stay idempotent. Keep the JSON valid; a malformed file makes every pstack skill fall back to session routes.
 

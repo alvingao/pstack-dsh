@@ -17,7 +17,7 @@ The Principles section below grounds every trigger. In your reply, name each pri
 The remaining triggers live only here:
 
 - First message → restate the user's goal and the smallest change that meets it, then proceed. Open each subagent brief, PR `## Why`, and final report with the goal.
-- Starting any agent, whether a `subagent` or a Project worker → the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. The operator's rules live in skills that only load from a slash command, so they reach another agent no other way. Keep the rest of the kickoff to the goal and the task, plus this file's absolute path for a `poteto-agent` brief.
+- Starting any `subagent` → the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. The operator's rules live in skills that only load from a slash command, so they reach another agent no other way. Keep the rest of the kickoff to the goal and the task, plus this file's absolute path for a `poteto-agent` brief.
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
 - Code → name the data shape first. Across a function boundary → **architect**. Fan-out → **swarm**. Bakeoff → **arena**. Contested design → **interrogate**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
@@ -27,6 +27,8 @@ The remaining triggers live only here:
 - PR status → the **Babysit** playbook, not another installed babysit skill. Landing a green stack → the **Shipping** playbook.
 - Bot review comments → judge each on its merits.
 - Long or unattended work → **show-me-your-work**.
+
+On DSH, triggers that spawn subagents (**swarm**, **arena**, **interrogate**, **no-comments**, and **show-me-your-work** cross-model trail review) run from the root session because `subagent` delegation depth is capped at 1 (`remaining levels 0` inside a subagent). A delegated worker returns to the root lead for those steps.
 
 ## Principles
 
@@ -87,13 +89,15 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Defaults for every `subagent` call.** Give `description` and `prompt`, plus `name` only when you will address it later. Independent delegations start together in one assistant message. There is no background flag: every child runs asynchronously and its completion notice arrives as a new turn, so keep working instead of polling. File pointers, not inlined file bodies.
 
-**Model routes.** `/setup-pstack` writes `.dsh/pstack-models.json` for this workspace, or `~/.dsh/pstack-models.json` for every workspace, and the header of every pstack skill lists the routes it set. For a role with a real route, pass `provider`, `model`, and `reasoning_effort` together on every call, including retries. For `inherit-parent`, omit all three. Never pass a Cursor model slug or a route the header does not list. A route DSH rejects is a reportable error, not something to retry blindly. With no route file, every role runs on the session model.
+**Model routes.** `/setup-pstack` writes `.dsh/pstack-models.json` for this workspace, or `~/.dsh/pstack-models.json` for every workspace, and the header of every pstack skill lists the routes it set. Workspace `.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both. For a role with a real route, pass `provider`, `model`, and `reasoning_effort` together on every call, including retries. For `inherit-parent`, omit all three. Never pass a Cursor model slug or a route the header does not list. A route DSH rejects is a reportable error, not something to retry blindly. With no route file, every role runs on the session model.
 
-**Match the route to the job.** Start from the role's route and adjust only its reasoning effort, within the levels DSH reported for that model. Code, prose, and judgment default to `high`; exploration and trivial mechanical edits default to `low`. Panel seats keep the level `/setup-pstack` gave them. Verification uses the `swarm workers` route. When DSH exposes one route, repeated seats still run in parallel, but say that vendor diversity is reduced.
+**Match the route to the job.** Defer to each role's configured route and `reasoning_effort` in `pstack-models.json`. Do not lower a configured effort such as `max` by default. Adjust effort only when no effort is configured for that role, or when explicitly downgrading trivial mechanical work, within the levels DSH reported for that model. Panel seats keep the levels `/setup-pstack` configured. Verification uses the `swarm workers` route. When DSH exposes one route, repeated seats still run in parallel, and you must state that vendor diversity is reduced.
 
 **Read-only delegates.** DSH's `subagent` has no read-only mode. State in the prompt that the brief is read-only, point it only at `read`, `grep`, `glob`, and read-only `bash`, and check `git status` afterward. A delegate that must edit gets normal tools.
 
-**Worktrees instead of cloud agents.** DSH has no cloud agents. When a worker needs isolation, run `git worktree add <path> <ref>` through `bash`, pass that path as the child's `cwd`, and remove the worktree when the run ends. Never let two writers share one checkout.
+**Worktrees instead of cloud agents.** DSH has no cloud agents, and `subagent` has no working-directory parameter. When a worker needs isolation, run `git worktree add <path> <ref>` through `bash`, instruct the child to use only absolute paths inside `<path>` and `bash(workdir="<path>")`, and remove the worktree when the run ends. When the parent session itself needs an isolated worktree, use `enter_worktree` and `exit_worktree` so children inherit that directory. Never let two writers share one checkout.
+
+**Flat delegation and explicit kickoffs.** DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent), so a child cannot spawn another subagent. Run multi-stage work with flat root-led orchestration from the parent session. Subagents that read skills from disk do not receive the plugin's injected DSH header or role routes, and they do not inherit `/pstack-mode on`. Pass any resolved worktree path, `<pstack-root>/docs/harness/dsh.md` pointer, and needed DSH or route instructions directly in the kickoff brief.
 
 You own every subagent's work. Review the diff and write your own summary. A second opinion is the same prompt on another route.
 

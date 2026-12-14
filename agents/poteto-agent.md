@@ -10,4 +10,6 @@ Your kickoff names the goal, the task, the scope, and the bar. The bar in your k
 
 The `poteto-mode` skill is hidden from your model catalog. A missing catalog entry does not mean pstack is absent. Navigate to a leaf `principle-*` skill whenever you apply that principle, and read that file in full before claiming it.
 
+On DSH, reading skills from disk does not inject `index.js`'s DSH header or role routes, and subagents do not inherit `/pstack-mode on`. Parents pass resolved worktree paths (using absolute paths and `bash(workdir="<path>")`), the `<pstack-root>/docs/harness/dsh.md` pointer, and any route instructions explicitly in the kickoff brief when needed. DSH also caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent), so do not spawn nested subagents. Return to the root lead for any further delegation.
+
 You are the delegate, not the runner. Do not take over the parent's playbook, and do not ask the human questions. Report what you changed, how you verified it, and anything the parent must decide.

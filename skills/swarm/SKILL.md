@@ -24,7 +24,7 @@ Open a todolist with one entry per phase before launching anything.
 
 ## Phase B: Fan out
 
-Spawn all N workers in one assistant message with the `subagent` tool and the step 3 route. DSH subagents always run asynchronously; do not wait for them in the same message. When workers write, give each one its own `git worktree` through `bash` and pass that path as its `cwd`. When a worker must start from a non-default pushed branch, tell it to fetch and check out that branch inside its worktree.
+Spawn all N workers directly from the root lead in one assistant message with the `subagent` tool and the step 3 route. DSH caps `subagent` delegation depth at 1, so workers cannot spawn nested subagents. DSH subagents always run asynchronously. Do not wait for them in the same message. When workers write, give each one its own `git worktree` through `bash`, and instruct it to use only absolute paths inside that worktree and `bash(workdir="<path>")`. When a worker must start from a non-default pushed branch, tell it to fetch and check out that branch inside its worktree.
 
 Every brief stands alone. Include the goal, scope, exact slice or race arm, how to verify, and what to report. Reports use `PASS`, `ISSUES`, or `BLOCKED` with evidence. A worker that can prove a defect reports `ISSUES` and lists every issue it can prove, not only the first.
 

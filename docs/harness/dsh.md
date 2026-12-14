@@ -28,12 +28,12 @@ pstack ships 60 directory skills under `skills/<name>/SKILL.md`. DSH discovers t
 | `WebSearch` | `web_search` |
 | `Skill` tool for a pstack skill | Read `<pstack-root>/skills/<name>/SKILL.md` |
 | Plan Mode | DSH plan mode, `/plan` |
-| `/loop` | No direct equivalent. Use a scheduled task or the Autonomous run playbook. |
+| `/loop` | No direct equivalent. Use a scheduled task (`schedule_create`) or the Autonomous run playbook. |
 | `/create-skill` | The `authoring-a-skill` playbook under `skills/poteto-mode/playbooks/` |
 
 ## Subagents
 
-DSH's `subagent` tool takes `description`, `prompt`, optional `name`, and optional `cwd`. There is no `subagent_type`, `readonly`, `run_in_background`, `environment`, `cloud_base_branch`, or `resume` field.
+DSH's `subagent` tool accepts only `description`, `prompt`, optional `name`, and optional route fields (`provider`, `model`, and `reasoning_effort`). It has no working-directory parameter, and no `subagent_type`, `readonly`, `run_in_background`, `environment`, `cloud_base_branch`, or `resume` field.
 
 | Cursor field or phrase | DSH |
 | --- | --- |
@@ -43,13 +43,15 @@ DSH's `subagent` tool takes `description`, `prompt`, optional `name`, and option
 | `readonly: true` | No field. Say in the prompt that the brief is read-only, point it at `read`, `grep`, `glob`, and read-only `bash`, then check `git status` afterward. |
 | `readonly: false` | Omit; the child has normal tools. |
 | `run_in_background: true` | Omit. Every DSH subagent runs asynchronously; its completion notice arrives as a new turn. |
-| `environment: "cloud"` | No cloud agents. Run `git worktree add <path> <ref>` with `bash`, pass `<path>` as `cwd`, and remove the worktree at the end. |
-| `environment: "local"` | Omit; children inherit the caller's directory unless `cwd` is set. |
+| `environment: "cloud"` | No cloud agents. Create a worktree with `git worktree add <path> <ref>` through `bash`, instruct the child to operate only with absolute paths inside `<path>` and `bash(workdir="<path>")`, and remove the worktree at the end. When the parent itself works in an isolated worktree, use `enter_worktree` and `exit_worktree` so children inherit that directory. |
+| `environment: "local"` | Omit. Children inherit the parent session's working directory. When a child needs a separate worktree, create one with `git worktree add <path> <ref>` and instruct the child to use absolute paths inside `<path>` and `bash(workdir="<path>")`. |
 | `cloud_base_branch` | Tell the child to fetch and check out that branch inside its worktree. |
 | `resume` | `send_message` to the named child, only while it is active or after it settles if its backend supports continuation. |
 | `file_attachments` | List the paths in the prompt. |
 
 Start independent delegations together in one assistant message. Do not poll for results: end the turn and let a completion notice start the next one.
+
+DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent). Nested subagent calls fail. Multi-layer playbooks such as `skills/poteto-mode/playbooks/autopilot-full.md` use flat root-led orchestration. The root lead spawns workers, reviewers, and fixers directly, sequentially or in parallel.
 
 ## Models and role routes
 
@@ -57,7 +59,7 @@ Cursor model slugs (`claude-*`, `gemini-*`, `gpt-*`, `grok-*`, `cursor-*`) do no
 
 1. In DSH, open **Plugins → Subagent → Model selection**, enable it, and select the routes subagents may use. This setting is sampled when a top-level session is created, so start a new session after changing it.
 2. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a reasoning budget, and writes one value per pstack role to `<project>/.dsh/pstack-models.json` by default, or `~/.dsh/pstack-models.json` for every workspace.
-3. Every loaded pstack skill appends the current role routes. Pass `provider`, `model`, and `reasoning_effort` together on the `subagent` call for a real route. For `inherit-parent`, omit all three.
+3. Every loaded pstack skill includes the current role routes in its injected header. Workspace `.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both. Pass `provider`, `model`, and `reasoning_effort` together on the `subagent` call for a real route. For `inherit-parent`, omit all three.
 4. A route not authorized for the session fails. Report the failure; do not retry it blindly or invent a fallback provider.
 
 With model selection off, `list_subagent_models` reports only the parent's current route. Setup then writes the same route for every role, panel seats repeat, and vendor diversity is reduced. That is expected.
@@ -72,10 +74,12 @@ DeepSeek reasoning efforts are model-owned. A model may expose `off`, `low`, `hi
 | `~/.cursor/skills/` | `~/.dsh/skills/` |
 | `~/.cursor/rules/pstack-models.mdc` | `.dsh/pstack-models.json` (workspace) or `~/.dsh/pstack-models.json` (user-wide) |
 | `.cursor/worktrees/` | Any path you choose; `git worktree` owns it |
-| `~/.cursor/projects/<slug>/agent-transcripts/` | `~/.dsh/sessions/--<workspace path with / as ->--/session-<uuid>/session.v4.jsonl.zstd`, decompress with `zstd -dc` |
+| `~/.cursor/projects/<slug>/agent-transcripts/` | `~/.dsh/sessions/<projectKey>/<session-id>/session*.jsonl.zstd` (default) or `session*.jsonl` (plaintext) |
 | `~/\.cursor/plugins/` | The installed plugin package, or `~/.dsh/profiles/<profile>/node_modules/` |
 
-DSH session logs are compressed and are not guaranteed to be human-readable without `zstd`. When a step depends on reading a transcript and the log is unavailable, write `Skipped on DSH: <step>. <reason>.` and continue from the live state.
+DSH computes `<projectKey>` from the workspace path. It collapses runs of `/`, `\`, and `:` into `-`, keeps `[A-Za-z0-9._-]` except `~`, and escapes other UTF-16 code units as `~XXXX` uppercase hex. It then strips leading `-` characters, falls back to `"root"` when empty, truncates to 251 characters, and wraps the result in `--...--`.
+
+Session logs are `session*.jsonl.zstd` under default zstd compression, or plaintext `session*.jsonl` when `compression` is `"none"`. Compressed logs store multiple concatenated zstd frames. Read them with `zstd -dc` or a Node `zlib.zstdDecompressSync` frame loop. When a step depends on reading a transcript and the log is unavailable or unreadable, write `Skipped on DSH: <step>. <reason>.` and continue from the live state.
 
 ## Cursor-only features
 
@@ -87,7 +91,7 @@ When a step needs one of these, write one line, `Skipped on DSH: <step>. <reason
 | Cursor Automations, routines, `api2.cursor.sh` webhooks | Skip. DSH scheduled tasks are a different mechanism and are not set up by pstack. |
 | Custom Modes | Use `/pstack-mode on` for per-session sticky mode. |
 | Cursor cloud agents | Use a `git worktree` with `subagent`. |
-| `cursor-team-kit` (`/deslop`, `control-ui`, `control-cli`) | Use `/unslop`, `/no-comments`, and the project's verification skill instead. |
+| `cursor-team-kit` (`/deslop`, `control-ui`, `control-cli`) | Strip code slop directly from the diff, and use `/unslop` for prose, `/no-comments` for comments, and the project's verification skill instead. |
 | Cursor's built-in babysit or PR tool | Use the Babysit playbook and `gh`. |
 | Transcripts | Use the DSH session log recipe above, or skip the step. |
 
@@ -99,4 +103,4 @@ When a step needs one of these, write one line, `Skipped on DSH: <step>. <reason
 - `/pstack-mode off` turns it off.
 - `/pstack-mode status` reports the current state.
 
-At the first step of each turn while the mode is on, DSH appends one short reminder with the poteto-mode file and the role routes. The full skill is not re-injected, so the mode costs one small message per turn, not the whole skill. `/poteto-mode` on one message still works exactly as before.
+At the first step of each turn while the mode is on, DSH appends one short reminder with the poteto-mode file, the `docs/harness/dsh.md` pointer, the compact DSH tool mapping, and the role routes. The full skill is not re-injected, so the mode costs one small message per turn, not the whole skill. `/pstack-mode on` applies to the parent session only. Subagents that read skills from disk do not receive the injected header or role routes, and they do not inherit sticky mode. `/poteto-mode` on one message still works exactly as before.

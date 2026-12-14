@@ -22,13 +22,46 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-repo="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
-[ -z "$repo" ] && { echo "not in a git repo; pass a repo path" >&2; exit 1; }
-cd "$repo" || exit 1
-git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
+if [ -n "${1:-}" ]; then
+	repo="$1"
+	cd "$repo" || exit 1
+	git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
+else
+	git rev-parse --git-dir >/dev/null 2>&1 || { echo "not in a git repo; pass a repo path" >&2; exit 1; }
+fi
+
+logical_dir=$(pwd -L)
+physical_dir=$(pwd -P)
+git_prefix=$(git rev-parse --show-prefix 2>/dev/null)
+if [ -n "$git_prefix" ]; then
+	git_prefix="${git_prefix%/}"
+	case "$physical_dir" in
+	*"/$git_prefix") physical_dir="${physical_dir%"/$git_prefix"}" ;;
+	esac
+	case "$logical_dir" in
+	*"/$git_prefix") logical_dir="${logical_dir%"/$git_prefix"}" ;;
+	*) logical_dir="$physical_dir" ;;
+	esac
+fi
+
+phys_pfx=""
+log_pfx=""
+if [ "$logical_dir" != "$physical_dir" ]; then
+	phys_pfx="$physical_dir"
+	log_pfx="$logical_dir"
+	while [ "${phys_pfx##*/}" = "${log_pfx##*/}" ] && [ -n "${log_pfx%/*}" ] && [ -n "${phys_pfx%/*}" ]; do
+		phys_pfx="${phys_pfx%/*}"
+		log_pfx="${log_pfx%/*}"
+	done
+fi
+
+macos_tmp_alias=0
+macos_var_alias=0
+[ -L /tmp ] && [ "$(cd /tmp 2>/dev/null && pwd -P)" = "/private/tmp" ] && macos_tmp_alias=1
+[ -L /var ] && [ "$(cd /var 2>/dev/null && pwd -P)" = "/private/var" ] && macos_var_alias=1
 
 # Main worktree is the first entry; everything else is a candidate.
-main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+main_wt=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
 
 if [ -z "$base" ]; then
 	for cand in "$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" origin/main origin/master; do
@@ -50,9 +83,11 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 || { echo "error
 # GNU coreutils (Linux, Homebrew gnubin) reads `stat -f` as file system status
 # and `date -r` as a file, so pick the stat and date flags once.
 if stat -c %Y / >/dev/null 2>&1; then
-	stat_fmt=(-c '%Y %n'); fmt_day() { date -d "@$1" '+%Y-%m-%d'; }
+	file_mtime() { stat -c %Y "$1" 2>/dev/null; }
+	fmt_day() { date -d "@$1" '+%Y-%m-%d'; }
 else
-	stat_fmt=(-f '%m %N'); fmt_day() { date -r "$1" '+%Y-%m-%d'; }
+	file_mtime() { stat -f %m "$1" 2>/dev/null; }
+	fmt_day() { date -r "$1" '+%Y-%m-%d'; }
 fi
 
 # PR state by branch, fetched once as [{number, state, head}] with a lowercase
@@ -69,15 +104,170 @@ elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
 fi
 [ -s "$prs" ] || echo "[]" > "$prs"
 
-# Transcripts dir: ~/.cursor/projects/<slugified-repo-path>/agent-transcripts.
-slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
-transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
+# DSH stores session logs under ~/.dsh/sessions/<projectKey(cwd)>/<uuid>/,
+# where projectKey is DSH's exact encoding of the workspace path from
+# @deepseek-ai/dsh-session-persistence-jsonl. Session dirs hold
+# session*.jsonl (compression "none") or session*.jsonl.zstd.
+session_key() {
+	if command -v node >/dev/null 2>&1; then
+		node -e '
+let readable = "", sepRun = false
+const cwd = process.argv[1]
+for (let i = 0; i < cwd.length; i++) {
+  const code = cwd.charCodeAt(i), ch = String.fromCharCode(code)
+  if (ch === "/" || ch === "\\" || ch === ":") { if (!sepRun) readable += "-"; sepRun = true }
+  else if (ch !== "~" && /^[A-Za-z0-9._-]$/.test(ch)) { readable += ch; sepRun = false }
+  else { readable += "~" + code.toString(16).toUpperCase().padStart(4, "0"); sepRun = false }
+}
+process.stdout.write("--" + (readable.replace(/^-+/, "") || "root").slice(0, 251) + "--")
+' "$1"
+	else
+		printf '%s' "$1" | LC_ALL=C awk '
+BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
+{
+	readable = ""; sepRun = 0; n = length($0)
+	for (i = 1; i <= n; i++) {
+		ch = substr($0, i, 1); code = ord[ch]
+		if (code >= 192) {
+			if (code >= 240) { cp = code - 240; len = 3 }
+			else if (code >= 224) { cp = code - 224; len = 2 }
+			else { cp = code - 192; len = 1 }
+			for (j = 0; j < len; j++) {
+				cc = ord[substr($0, i + 1 + j, 1)]
+				cp = cp * 64 + (cc >= 128 && cc < 192 ? cc - 128 : 0)
+			}
+			i += len
+			if (cp > 65535) {
+				cp -= 65536
+				readable = readable "~" sprintf("%04X", 55296 + int(cp / 1024)) "~" sprintf("%04X", 56320 + (cp % 1024))
+			} else readable = readable "~" sprintf("%04X", cp)
+			sepRun = 0
+		} else if (ch == "/" || ch == "\\" || ch == ":") {
+			if (!sepRun) readable = readable "-"
+			sepRun = 1
+		} else if (ch ~ /^[A-Za-z0-9._-]$/) {
+			readable = readable ch
+			sepRun = 0
+		} else {
+			readable = readable "~" sprintf("%04X", code)
+			sepRun = 0
+		}
+	}
+	sub(/^-+/, "", readable)
+	if (readable == "") readable = "root"
+	if (length(readable) > 251) readable = substr(readable, 1, 251)
+	printf "--%s--\n", readable
+}'
+	fi
+}
+
+add_unique_alias() {
+	local cand="$1" existing
+	[ -z "$cand" ] && return
+	for existing in "${path_aliases[@]}"; do
+		[ "$existing" = "$cand" ] && return
+	done
+	path_aliases+=("$cand")
+}
+
+collect_path_aliases() {
+	local p="$1" alias
+	path_aliases=("$p")
+	if [ -n "$phys_pfx" ]; then
+		if [ "$p" = "$phys_pfx" ]; then
+			add_unique_alias "$log_pfx"
+		elif [ "${p#"$phys_pfx/"}" != "$p" ]; then
+			add_unique_alias "$log_pfx/${p#"$phys_pfx/"}"
+		fi
+	fi
+	for alias in "${path_aliases[@]}"; do
+		if [ "$macos_tmp_alias" -eq 1 ]; then
+			if [ "$alias" = "/private/tmp" ]; then
+				add_unique_alias "/tmp"
+			elif [ "${alias#/private/tmp/}" != "$alias" ]; then
+				add_unique_alias "/tmp/${alias#/private/tmp/}"
+			fi
+		fi
+		if [ "$macos_var_alias" -eq 1 ]; then
+			if [ "$alias" = "/private/var" ]; then
+				add_unique_alias "/var"
+			elif [ "${alias#/private/var/}" != "$alias" ]; then
+				add_unique_alias "/var/${alias#/private/var/}"
+			fi
+		fi
+	done
+}
+
+collect_path_aliases "$main_wt"
+main_session_dirs=()
+for p in "${path_aliases[@]}"; do
+	main_session_dirs+=("$HOME/.dsh/sessions/$(session_key "$p")")
+done
 now=$(date +%s)
+
+zstd_unchecked=0
+if command -v zstd >/dev/null 2>&1; then
+	zstd_cat() { zstd -dc "$1" 2>/dev/null; }
+elif command -v node >/dev/null 2>&1 \
+	&& node -e 'process.exit(typeof require("zlib").zstdDecompressSync === "function" ? 0 : 1)'; then
+	# DSH appends one zstd frame per write, so a log file is many concatenated
+	# frames. zstdDecompressSync stops after the first frame; walk the file with
+	# engine.bytesWritten instead. The stdout error handler exits cleanly on
+	# EPIPE when the reader (grep -Fq) quits after its first match.
+	zstd_cat() {
+		node -e 'const fs = require("fs"), zlib = require("zlib")
+process.stdout.on("error", () => process.exit(0))
+const buf = fs.readFileSync(process.argv[1])
+for (let off = 0; off < buf.length; ) {
+  const { buffer, engine } = zlib.zstdDecompressSync(buf.subarray(off), { info: true })
+  process.stdout.write(buffer)
+  if (!engine.bytesWritten) break
+  off += engine.bytesWritten
+}' "$1" 2>/dev/null
+	}
+else
+	zstd_cat() { return 1; }
+	for d in "${main_session_dirs[@]}"; do
+		if [ -d "$d" ] && ls "$d"/*/session*.jsonl.zstd >/dev/null 2>&1; then
+			echo "warn: neither the zstd CLI nor Node zlib zstd is available; main-checkout session logs unchecked" >&2
+			zstd_unchecked=1
+			break
+		fi
+	done
+fi
+
+# In DSH's JSONL logs a worktree path is terminated by "/" (something inside
+# the worktree), a quote (top-level JSON string), or a backslash (JSON-in-JSON
+# escaped strings such as tool/call arguments ending in \" or \n), so
+# glint-482 does not match glint-482-r37.
+log_mentions_worktree() {
+	local file="$1" p
+	shift
+	local grep_args=()
+	for p in "$@"; do
+		grep_args+=(-e "$p/" -e "$p\"" -e "$p\\")
+	done
+	case "$file" in
+	*.jsonl.zstd) zstd_cat "$file" | grep -Fq "${grep_args[@]}" ;;
+	*.jsonl) grep -Fq "${grep_args[@]}" "$file" 2>/dev/null ;;
+	*) return 1 ;;
+	esac
+}
+
+latest_session_mtime() {
+	local latest=0 ts f
+	for f in "$1"/*/session*.jsonl "$1"/*/session*.jsonl.zstd; do
+		[ -f "$f" ] || continue
+		ts=$(file_mtime "$f")
+		[ -n "$ts" ] && [ "$ts" -gt "$latest" ] && latest=$ts
+	done
+	echo "$latest"
+}
 
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 
-git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt; do
 	[ "$wt" = "$main_wt" ] && continue
 
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
@@ -108,21 +298,32 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	# Most recent chat whose transcript operated in this worktree. Match path
-	# followed by "/" or a quote so glint-482 does not match glint-482-r37.
-	last="-"; last_ts=0
-	if [ -d "$transcripts" ]; then
-		f=$(rg -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
-			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
-		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
-			last=$(fmt_day "$last_ts" 2>/dev/null); fi
+	collect_path_aliases "$wt"
+	last_ts=0
+	for p in "${path_aliases[@]}"; do
+		ts=$(latest_session_mtime "$HOME/.dsh/sessions/$(session_key "$p")")
+		[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
+	done
+	for d in "${main_session_dirs[@]}"; do
+		for f in "$d"/*/session*.jsonl "$d"/*/session*.jsonl.zstd; do
+			[ -f "$f" ] || continue
+			log_mentions_worktree "$f" "${path_aliases[@]}" || continue
+			ts=$(file_mtime "$f")
+			[ -n "$ts" ] && [ "$ts" -gt "$last_ts" ] && last_ts=$ts
+		done
+	done
+	last="-"
+	if [ "$last_ts" -gt 0 ]; then
+		day=$(fmt_day "$last_ts" 2>/dev/null)
+		[ -n "$day" ] && last=$day
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 
 	case "$dirty" in wip:*) bucket=hold-wip ;; *)
 		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
 			if [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then
+				[ "$zstd_unchecked" -eq 1 ] && bucket=review || bucket=safe
 			else bucket=review; fi ;;
 		esac ;;
 	esac

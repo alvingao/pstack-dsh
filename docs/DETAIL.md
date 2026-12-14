@@ -14,7 +14,7 @@ pstack is poteto's engineering methodology for coding agents. This plugin ports 
 
 ## DSH mapping
 
-The plugin appends a DeepSeek Harness header to every loaded skill, mapping Cursor tools, subagent fields, paths, and model slugs to DSH. The long form is in `docs/harness/dsh.md`.
+The plugin prepends a DeepSeek Harness header and the current role routes to every loaded skill. That header maps Cursor tools, subagent fields, paths, and model slugs to DSH. The long form is in `docs/harness/dsh.md`.
 
 - Subagents use `subagent`; there are no `subagent_type`, `readonly`, `run_in_background`, or `environment` fields.
 - Isolation uses `git worktree` instead of Cursor cloud agents.

@@ -26,7 +26,7 @@ function renderHeader(root) {
   return [
     '> **pstack on DeepSeek Harness.** pstack root: `' + root + '`. This repository is a port of [poteto\'s pstack](https://github.com/cursor/plugins/tree/main/pstack) from Cursor. Read `' + root + '/docs/harness/dsh.md` once per session for the full mapping; it overrides Cursor wording in this file.',
     '>',
-    '> - Tools: `Task`/subagents → `subagent`; `Shell` → `bash`; `Read` → `read`; `Write` → `write`; `Edit` → `edit`; `Grep` → `grep`; `Glob` → `glob`; `AskQuestion` → `ask_user_question`; a todolist → `todo_write`.',
+    '> - Tools: `Task`/subagents → `subagent` (no working-directory parameter, max delegation depth 1); `Shell` → `bash`; `Read` → `read`; `Write` → `write`; `Edit` → `edit`; `Grep` → `grep`; `Glob` → `glob`; `AskQuestion` → `ask_user_question`; a todolist → `todo_write`.',
     '> - Run a bundled skill by reading `' + root + '/skills/<name>/SKILL.md`. `/name` also works in direct user input. DSH\'s `skill` tool only loads model-invocable skills; pstack skills are invoked by the user or read from disk.',
     '> - Cursor model slugs are not DSH routes. Use the role routes below, and pass `provider`, `model`, and `reasoning_effort` together on `subagent` calls; omit all three for `inherit-parent`.',
     '> - Cursor-only steps (Bugbot, Automations, Custom Modes, cloud agents, `cursor-team-kit`) are skipped: reply `Skipped on DSH: <step>. <reason>.` and continue.',
@@ -53,7 +53,7 @@ function createProvider(root) {
         provider: PROVIDER,
         source: 'bundled',
         resourceBase: { kind: 'directory', path: known.directory },
-        content: `${header}\n\n${body.trimStart()}\n\n${renderRoutes(routesFile(options?.cwd))}`,
+        content: `${header}\n\n${renderRoutes(routesFile(options?.cwd))}\n\n${body.trimStart()}`,
       }
     },
   }
