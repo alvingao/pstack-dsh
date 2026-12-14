@@ -28,6 +28,8 @@ The remaining triggers live only here:
 - Bot review comments → judge each on its merits.
 - Long or unattended work → **show-me-your-work**.
 
+On DSH, triggers that spawn subagents (**swarm**, **arena**, **interrogate**, **no-comments**, and **show-me-your-work** cross-model trail review) run from the root session because `subagent` delegation depth is capped at 1 (`remaining levels 0` inside a subagent). A delegated worker returns to the root lead for those steps.
+
 ## Principles
 
 Read the leaf skill in full for any principle you apply. Each entry names when it applies. Each leaf is the **principle-<title>** skill, with the title in kebab case, hyphens kept and other punctuation dropped, unless the entry gives its name.
