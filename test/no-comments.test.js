@@ -41,7 +41,7 @@ test('no-comments loads through discoverSkills and index.js provider.get', async
     const loaded = await provider.get(candidate)
     assert.equal(loaded.name, 'no-comments')
     assert.equal(loaded.resourceBase.kind, 'directory')
-    assert.match(loaded.content, /pstack on DeepSeek Harness[\s\S]*^## Steps$[\s\S]*pstack role routes/m)
+    assert.match(loaded.content, /pstack on DeepSeek Harness[\s\S]*pstack role routes[\s\S]*^## Steps$/m)
   })
 })
 
