@@ -24,7 +24,7 @@ for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
   if (data.name !== entry.name) errors.push(`${entry.name}: name ${JSON.stringify(data.name)} does not match directory`)
   if (typeof data.description !== 'string' || data.description.trim() === '') errors.push(`${entry.name}: missing description`)
 }
-if (count !== 60) errors.push(`expected 60 skills, found ${count}`)
+if (count !== 61) errors.push(`expected 61 skills, found ${count}`)
 if (errors.length > 0) {
   for (const error of errors) console.error(`FAIL ${error}`)
   process.exitCode = 1

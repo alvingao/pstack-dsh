@@ -26,9 +26,9 @@ test('flags each residual Cursor pattern in .md and .sh files', t => {
     ['skills/poteto-mode/playbooks/run.md', "Push a decision trail in the root agent's store.\n", 'Cursor root agent store'],
     ['skills/poteto-mode/SKILL.md', 'Starting any agent, whether a `subagent` or a Project worker.\n', 'Cursor Project worker'],
     ['docs/guide/02-poteto-mode.md', 'Type `/in-cloud` before the task.\n', 'Cursor /in-cloud command'],
-    ['docs/guide/05-build-and-clean.md', 'The playbook runs `/deslop` on the diff.\n', 'Cursor /deslop command'],
+    ['docs/guide/05-build-and-clean.md', 'The playbook runs `control-ui` on the diff.\n', 'Cursor control-ui/control-cli command'],
     ['skills/poteto-mode/playbooks/run.md', 'Arm **/loop 1h** to audit until quiet.\n', 'Cursor /loop command'],
-    ['docs/guide/05-build-and-clean.md', 'Run [/deslop](x) on the diff.\n', 'Cursor /deslop command'],
+    ['docs/guide/05-build-and-clean.md', 'Run [control-cli](x) on the diff.\n', 'Cursor control-ui/control-cli command'],
     ['docs/guide/02-poteto-mode.md', 'Type [/in-cloud](y) before the task.\n', 'Cursor /in-cloud command'],
     ['skills/poteto-mode/SKILL.md', 'Starting any agent, whether a `subagent` or a project worker.\n', 'Cursor Project worker'],
     ['skills/poteto-mode/playbooks/run.md', 'Read the newest file in the agent-transcripts directory.\n', 'Cursor agent-transcripts path'],
@@ -71,6 +71,14 @@ test('does not scan .js files', t => {
 test('legitimate DSH runtime docs about the session cwd stay clean', t => {
   const root = tempRepo(t, {
     'docs/harness/dsh.md': 'Sticky mode reads `agent.session.header.cwd` (the session `cwd` field).\n',
+  })
+  assert.deepEqual(checkAdaptation(root), [])
+})
+
+test('bundled /deslop references stay clean', t => {
+  const root = tempRepo(t, {
+    'skills/poteto-mode/playbooks/opening-a-pr.md': 'Run `/deslop` on code diffs.\n',
+    'docs/guide/05-build-and-clean.md': 'Run [`/deslop`](../../skills/deslop/SKILL.md) on code diffs.\n',
   })
   assert.deepEqual(checkAdaptation(root), [])
 })

@@ -19,7 +19,7 @@ If pstack helps you, star and support the [original project](https://github.com/
 ## What you get
 
 - **`/poteto-mode`** with **23 playbooks**: investigation, bug fix, perf, hillclimb, runtime and trace forensics, feature, refactoring, prototype, visual parity, authoring a skill, eval, babysit, shipping, autonomous run, autopilot-full, autopilot-stack, session pickup, pause safely, multi-phase plan, worktree cleanup, and opening a PR.
-- **60 skills**: workflow skills such as `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/unslop`, `/technical-writing`; 24 `principle-*` skills; verification, formal verification, statechart, and review skills.
+- **61 skills**: workflow skills such as `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/deslop`, `/unslop`, `/technical-writing`; 24 `principle-*` skills; verification, formal verification, statechart, and review skills.
 - **`/pstack-mode on|off|status`**, a per-session sticky mode that replaces Cursor Custom Modes. The full skill is not re-injected every turn; a short reminder points at it.
 - **Dynamic model routes**, discovered from DSH and written to `.dsh/pstack-models.json` for one project or `~/.dsh/pstack-models.json` for every workspace. pstack passes a route per role, or inherits the session route when you have not configured one.
 - **Two role briefs** for delegates: `agents/poteto-agent.md` and `agents/comment-sicko.md`.
@@ -67,7 +67,9 @@ Read [docs/harness/dsh.md](docs/harness/dsh.md) for the full mapping. The essent
 | `Shell`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `AskQuestion` | `bash`, `read`, `write`, `edit`, `grep`, `glob`, `ask_user_question` |
 | Custom Modes | `/pstack-mode on` |
 | Cursor model slugs | DSH `provider`/`model`/`reasoning_effort` routes from `/setup-pstack` |
-| Bugbot, Automations, cloud agents, `cursor-team-kit`, `/loop` | Skipped with one line: `Skipped on DSH: <step>. <reason>.` |
+| Bugbot | Replaced pre-PR for non-trivial PRs by `opening-a-pr.md`'s flat root-led adversarial review-fix loop; triage GitHub review threads with `gh` |
+| `cursor-team-kit` (`/deslop`, `control-ui`, `control-cli`) | `/deslop` ships as a bundled DSH skill; use the project's `verify-*` skill or real-surface checks for UI and CLI |
+| Automations, other Cursor-only features | Skipped with one line: `Skipped on DSH: <step>. <reason>.` (use `create_goal` and `schedule_create` for `/loop`) |
 
 Skills keep upstream's relative references (`../arena/SKILL.md`) and resolve them from the base directory the skill loader prints. You can invoke any skill with `/name`; the model can also read `<pstack-root>/skills/<name>/SKILL.md` directly.
 
@@ -90,7 +92,7 @@ With model selection off, only the session's current route is available. Setup t
 | `/pstack-mode on\|off\|status` | Sticky mode for the session, durable across resume and fork |
 | `/setup-pstack` | Discover routes and write `.dsh/pstack-models.json` or the user-wide file |
 | `/poteto-help` | Route a question to the right skill, playbook, or guide page |
-| `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/unslop`, ... | The individual skills; see [`skills/`](skills/) |
+| `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/deslop`, `/unslop`, ... | The individual skills; see [`skills/`](skills/) |
 
 ## Repository layout
 
@@ -100,7 +102,7 @@ lib/skills.js            discovery and frontmatter parsing
 lib/routes.js            role-route file reading and rendering
 lib/mode.js              sticky mode state, command, per-turn reminder
 cordis.patch.yml         bundle patch row
-skills/                  60 ported skills (English)
+skills/                  61 bundled skills (English)
 agents/                  role briefs for delegates (English)
 docs/guide/              upstream guide (English) + DSH preface
 docs/harness/dsh.md      Cursor-to-DSH mapping

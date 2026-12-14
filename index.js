@@ -29,7 +29,7 @@ function renderHeader(root) {
     '> - Tools: `Task`/subagents → `subagent` (no working-directory parameter, max delegation depth 1); `Shell` → `bash`; `Read` → `read`; `Write` → `write`; `Edit` → `edit`; `Grep` → `grep`; `Glob` → `glob`; `AskQuestion` → `ask_user_question`; a todolist → `todo_write`.',
     '> - Run a bundled skill by reading `' + root + '/skills/<name>/SKILL.md`. `/name` also works in direct user input. DSH\'s `skill` tool only loads model-invocable skills; pstack skills are invoked by the user or read from disk.',
     '> - Cursor model slugs are not DSH routes. Use the role routes below, and pass `provider`, `model`, and `reasoning_effort` together on `subagent` calls; omit all three for `inherit-parent`.',
-    '> - Cursor-only steps (Bugbot, Automations, Custom Modes, cloud agents, `cursor-team-kit`) are skipped: reply `Skipped on DSH: <step>. <reason>.` and continue.',
+    '> - DSH substitutes: `/deslop` ships as a bundled skill for code slop, non-trivial PRs run `opening-a-pr.md`\'s root-led pre-PR adversarial review-fix loop in place of Bugbot, and `verify-*` skills replace `control-ui`/`control-cli`. Remaining Cursor-only steps (Automations, Custom Modes, cloud agents, other `cursor-team-kit` tools) are skipped: reply `Skipped on DSH: <step>. <reason>.` and continue.',
     '> - DSH session logs are zstd-compressed under `~/.dsh/sessions/`. When a step needs a transcript you cannot read, say it was skipped.',
   ].join('\n')
 }

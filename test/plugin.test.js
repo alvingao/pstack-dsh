@@ -35,7 +35,7 @@ const next = messages => async () => ({ kind: 'enter', messages })
 test('apply registers the provider and the pstack-mode command', async t => {
   const { provider, command } = harness()
   const list = await provider.list()
-  assert.equal(list.length, 60)
+  assert.equal(list.length, 61)
   const definition = await provider.get(list.find(skill => skill.name === 'poteto-mode'))
   assert.match(definition.content, /pstack on DeepSeek Harness/)
   assert.match(definition.content, /pstack role routes/)

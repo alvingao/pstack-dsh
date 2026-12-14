@@ -4,7 +4,7 @@ This file maps pstack's Cursor vocabulary onto DeepSeek Harness. Read it once pe
 
 ## Skills
 
-pstack ships 60 directory skills under `skills/<name>/SKILL.md`. DSH discovers them through this plugin's skill provider.
+pstack ships 61 directory skills under `skills/<name>/SKILL.md`, including the DSH-native `/deslop` skill. DSH discovers them through this plugin's skill provider.
 
 - Type `/poteto-mode`, `/how`, `/why`, or any other pstack name in direct user input. DSH injects that skill's full body into the turn.
 - The model can also run a bundled skill by reading `<pstack-root>/skills/<name>/SKILL.md`, where `<pstack-root>` is the absolute base directory printed in the loaded skill.
@@ -28,7 +28,7 @@ pstack ships 60 directory skills under `skills/<name>/SKILL.md`. DSH discovers t
 | `WebSearch` | `web_search` |
 | `Skill` tool for a pstack skill | Read `<pstack-root>/skills/<name>/SKILL.md` |
 | Plan Mode | DSH plan mode, `/plan` |
-| `/loop` | No direct equivalent. Use a scheduled task (`schedule_create`) or the Autonomous run playbook. |
+| `/loop` | No direct equivalent. Use `create_goal` for automatic unattended continuation across rounds, paired with a scheduled task (`schedule_create`) or the Autonomous run playbook. |
 | `/create-skill` | The `authoring-a-skill` playbook under `skills/poteto-mode/playbooks/` |
 
 ## Subagents
@@ -61,6 +61,7 @@ Cursor model slugs (`claude-*`, `gemini-*`, `gpt-*`, `grok-*`, `cursor-*`) do no
 2. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a reasoning budget, and writes one value per pstack role to `<project>/.dsh/pstack-models.json` by default, or `~/.dsh/pstack-models.json` for every workspace.
 3. Every loaded pstack skill includes the current role routes in its injected header. Workspace `.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both. Pass `provider`, `model`, and `reasoning_effort` together on the `subagent` call for a real route. For `inherit-parent`, omit all three.
 4. A route not authorized for the session fails. Report the failure; do not retry it blindly or invent a fallback provider.
+5. After two consecutive failures of the same verification check on a code role (`feature, refactoring`, `bug-fix`, `perf-issue`, or `hillclimb`) for the same brief, escalate the next fresh retry to the `judgment and prose` role route (seat 1 if multiple seats are listed). This is DSH's equivalent of upstream's deep-reasoner escalation. Apply **Attack the Premise** before writing the third attempt, and state the escalation explicitly in the kickoff brief and report.
 
 With model selection off, `list_subagent_models` reports only the parent's current route. Setup then writes the same route for every role, panel seats repeat, and vendor diversity is reduced. That is expected.
 
@@ -87,11 +88,11 @@ When a step needs one of these, write one line, `Skipped on DSH: <step>. <reason
 
 | Cursor feature | DSH handling |
 | --- | --- |
-| Bugbot | No equivalent. Triage ordinary GitHub review threads with `gh`. |
+| Bugbot | Absent on DSH. For non-trivial PRs, `skills/poteto-mode/playbooks/opening-a-pr.md` replaces it with a flat root-led pre-PR adversarial review-fix loop (blinded `interrogate reviewers` seats plus a fresh fixer on verified `P0` or `P1` findings, capped at 2 to 3 rounds). Triage ordinary GitHub review threads with `gh`. |
 | Cursor Automations, routines, `api2.cursor.sh` webhooks | Skip. DSH scheduled tasks are a different mechanism and are not set up by pstack. |
 | Custom Modes | Use `/pstack-mode on` for per-session sticky mode. |
 | Cursor cloud agents | Use a `git worktree` with `subagent`. |
-| `cursor-team-kit` (`/deslop`, `control-ui`, `control-cli`) | Strip code slop directly from the diff, and use `/unslop` for prose, `/no-comments` for comments, and the project's verification skill instead. |
+| `cursor-team-kit` (`/deslop`, `control-ui`, `control-cli`) | `/deslop` is restored as a bundled DSH skill (`skills/deslop/SKILL.md`) for code-level slop. Use `/no-comments` to audit comments, `/unslop` to edit prose, and the project's `verify-*` skill (or direct real-surface CLI or UI checks) in place of `control-ui` and `control-cli`. |
 | Cursor's built-in babysit or PR tool | Use the Babysit playbook and `gh`. |
 | Transcripts | Use the DSH session log recipe above, or skip the step. |
 

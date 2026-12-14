@@ -21,14 +21,14 @@ The remaining triggers live only here:
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
 - Code → name the data shape first. Across a function boundary → **architect**. Fan-out → **swarm**. Bakeoff → **arena**. Contested design → **interrogate**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
-- Before commit → **no-comments** when the diff adds or edits comments. Before review → **no-comments**.
-- Shipping UI, IDE, or CLI work → prove it on the real surface with **show-me-your-work**.
+- Before commit → **deslop** for code-level slop on the diff, and **no-comments** when the diff adds or edits comments. Before review → **no-comments**.
+- Shipping UI, IDE, or CLI work → prove it on the real surface with the project's `verify-*` skill (or a direct real-surface CLI or UI check).
 - A number you measured → **benchmark-checklist**.
 - PR status → the **Babysit** playbook, not another installed babysit skill. Landing a green stack → the **Shipping** playbook.
 - Bot review comments → judge each on its merits.
 - Long or unattended work → **show-me-your-work**.
 
-On DSH, triggers that spawn subagents (**swarm**, **arena**, **interrogate**, **no-comments**, and **show-me-your-work** cross-model trail review) run from the root session because `subagent` delegation depth is capped at 1 (`remaining levels 0` inside a subagent). A delegated worker returns to the root lead for those steps.
+On DSH, triggers that spawn subagents (**swarm**, **arena**, **interrogate**, **no-comments**, **Opening a PR** pre-PR adversarial review-fix loop, and **show-me-your-work** cross-model trail review) run from the root session because `subagent` delegation depth is capped at 1 (`remaining levels 0` inside a subagent). A delegated worker returns to the root lead for those steps.
 
 ## Principles
 
@@ -92,6 +92,8 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 **Model routes.** `/setup-pstack` writes `.dsh/pstack-models.json` for this workspace, or `~/.dsh/pstack-models.json` for every workspace, and the header of every pstack skill lists the routes it set. Workspace `.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both. For a role with a real route, pass `provider`, `model`, and `reasoning_effort` together on every call, including retries. For `inherit-parent`, omit all three. Never pass a Cursor model slug or a route the header does not list. A route DSH rejects is a reportable error, not something to retry blindly. With no route file, every role runs on the session model.
 
 **Match the route to the job.** Defer to each role's configured route and `reasoning_effort` in `pstack-models.json`. Do not lower a configured effort such as `max` by default. Adjust effort only when no effort is configured for that role, or when explicitly downgrading trivial mechanical work, within the levels DSH reported for that model. Panel seats keep the levels `/setup-pstack` configured. Verification uses the `swarm workers` route. When DSH exposes one route, repeated seats still run in parallel, and you must state that vendor diversity is reduced.
+
+**Model escalation.** When a subagent on a code role (`feature, refactoring`, `bug-fix`, `perf-issue`, or `hillclimb`) fails the same verification check twice consecutively on the same brief, escalate the next fresh retry to the `judgment and prose` role in the pstack header. Use seat 1 when that role lists multiple seats. Pass `provider`, `model`, and `reasoning_effort` together for a real route, or omit all three for `inherit-parent`. Apply **Attack the Premise** (`../principle-attack-the-premise/SKILL.md`) before writing the third attempt, and state the escalation explicitly in the kickoff brief and your reply.
 
 **Read-only delegates.** DSH's `subagent` has no read-only mode. State in the prompt that the brief is read-only, point it only at `read`, `grep`, `glob`, and read-only `bash`, and check `git status` afterward. A delegate that must edit gets normal tools.
 

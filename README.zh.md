@@ -19,7 +19,7 @@ pstack 由 **Lauren Tan（[poteto](https://x.com/poteto)）** 创建和维护，
 ## 包含什么
 
 - **`/poteto-mode`** 和 **23 个 playbook**：调查、修 bug、性能、hillclimb、运行时与 trace 取证、新功能、重构、原型、视觉一致性、编写技能、eval、babysit、发布、自主运行、autopilot-full、autopilot-stack、会话接管、安全暂停、多阶段计划、worktree 清理、开 PR。
-- **60 个技能**：`/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/unslop`、`/technical-writing` 等工作流技能，24 个 `principle-*` 原则技能，以及验证、形式化验证、statechart、评审类技能。
+- **61 个技能**：`/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/deslop`、`/unslop`、`/technical-writing` 等工作流技能，24 个 `principle-*` 原则技能，以及验证、形式化验证、statechart、评审类技能。
 - **`/pstack-mode on|off|status`**：按会话保持的粘性模式，替代 Cursor Custom Modes。每轮不会重复注入完整技能，只附一条简短提醒。
 - **动态模型路由**：通过 DSH 发现可用路由，写入项目内的 `.dsh/pstack-models.json` 或用户级的 `~/.dsh/pstack-models.json`；每个角色可以指定路由，未配置时继承当前会话路线。
 - **两个委派角色说明**：`agents/poteto-agent.md` 和 `agents/comment-sicko.md`。
@@ -67,7 +67,9 @@ dsh plugin --profile desktop add @tanyun/pstack-dsh
 | `Shell`、`Read`、`Write`、`Edit`、`Grep`、`Glob`、`AskQuestion` | `bash`、`read`、`write`、`edit`、`grep`、`glob`、`ask_user_question` |
 | Custom Modes | `/pstack-mode on` |
 | Cursor 模型 slug | `/setup-pstack` 写入的 DSH `provider`/`model`/`reasoning_effort` 路由 |
-| Bugbot、Automations、cloud agents、`cursor-team-kit`、`/loop` | 跳过后写一行：`Skipped on DSH: <step>. <reason>.` |
+| Bugbot | 非琐碎 PR 在开 PR 前由 `opening-a-pr.md` 的根会话扁平对抗评审修复循环替代；普通 GitHub 评审线程用 `gh` 处理 |
+| `cursor-team-kit`（`/deslop`、`control-ui`、`control-cli`） | `/deslop` 已作为 DSH 内置技能提供；UI 与 CLI 验证改用项目的 `verify-*` 技能或真实界面检查 |
+| Automations 与其他 Cursor 独有功能 | 跳过后写一行：`Skipped on DSH: <step>. <reason>.`（`/loop` 改用 `create_goal` 与 `schedule_create`） |
 
 技能保留上游的相对引用（如 `../arena/SKILL.md`），以技能加载器打印的基础目录解析。你可以用 `/name` 调用任意技能；模型也可以直接读取 `<pstack-root>/skills/<name>/SKILL.md`。
 
@@ -90,7 +92,7 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 | `/pstack-mode on\|off\|status` | 会话级粘性模式，resume/fork 后仍然有效 |
 | `/setup-pstack` | 发现路由并写入 `.dsh/pstack-models.json` 或用户级文件 |
 | `/poteto-help` | 把问题路由到正确的技能、playbook 或指南页面 |
-| `/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/unslop`…… | 单个技能；见 [`skills/`](skills/) |
+| `/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/deslop`、`/unslop`…… | 单个技能；见 [`skills/`](skills/) |
 
 ## 目录结构
 
@@ -100,7 +102,7 @@ lib/skills.js            技能发现与 frontmatter 解析
 lib/routes.js            角色路由文件的读取与渲染
 lib/mode.js              粘性模式状态、命令、每轮提醒
 cordis.patch.yml         bundle 补丁行
-skills/                  60 个移植技能（英文）
+skills/                  61 个内置技能（英文）
 agents/                  委派角色说明（英文）
 docs/guide/              上游指南（英文）+ DSH 说明
 docs/harness/dsh.md      Cursor 到 DSH 的映射

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "pstack",
-    "description": "poteto 的严谨工程工作流，已移植到 DeepSeek Harness：60 个技能、23 个 playbook、评审面板，以及按会话保持的粘性模式。",
+    "description": "poteto 的严谨工程工作流，已移植到 DeepSeek Harness：61 个技能、23 个 playbook、评审面板，以及按会话保持的粘性模式。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
