@@ -34,7 +34,7 @@ Walk through what each line buys you:
 - "done means..." turns the goal into checks every iteration can run.
 - "fresh worktree off `<base>`" keeps the run from colliding with anything else you have open.
 - "don't ask me before committing" pre-answers the permission the agent would otherwise block on.
-- Use a scheduled task (`schedule_create`) or a background watcher to re-check the finish condition on events or a heartbeat. The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) describes the choice.
+- Use DSH's native `create_goal` for automatic continuation across rounds, paired with a scheduled task (`schedule_create`) or a background watcher to re-check external events on a heartbeat. The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) describes the choice. Non-trivial PRs opened during the run pass through the [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md)'s bounded pre-PR adversarial review-fix loop (2 to 3 rounds). If verified `P0` or `P1` blockers persist past the cap, the loop stops the line instead of opening the PR.
 - The escape hatch lets it stop at a genuine dead end and write up why, which beats eight hours of creative goal reinterpretation.
 
 Because you'll review this work after stepping away, `/poteto-mode` routes it through [`/figure-it-out`](../../skills/figure-it-out/SKILL.md), which designs the run's phases before any code and wires in the decision log.
