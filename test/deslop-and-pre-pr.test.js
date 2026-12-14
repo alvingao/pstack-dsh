@@ -36,6 +36,10 @@ test('deslop loads through discoverSkills and index.js provider.get', async () =
     assert.ok(header !== -1 && routes !== -1 && body !== -1, 'expected header, routes, and body')
     assert.ok(header < routes, 'routes render after the header')
     assert.ok(routes < body, 'routes render before the skill body')
+    const headerSection = loaded.content.slice(0, routes)
+    assert.match(headerSection, /\/deslop/)
+    assert.match(headerSection, /opening-a-pr\.md/)
+    assert.doesNotMatch(headerSection, /Cursor-only steps \(Bugbot\b/)
   })
 })
 

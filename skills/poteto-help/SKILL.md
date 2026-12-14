@@ -109,7 +109,7 @@ Close calls:
 - `/interrogate` reviews the diff. `/blast-radius` looks for breakage outside the diff and proves the one fact that makes the change safe.
 - `/recall` rebuilds context across recent chats. `/ketchup` covers only this chat since the user's last message. Resuming one specific chat or branch is the Session pickup playbook.
 - `/figure-it-out` designs one rigorous run. The Autonomous run playbook drives one task to a finish condition.
-- `/deslop` removes code-level slop directly from the diff. `/no-comments` spawns a strictly read-only reviewer to audit and remove comments. `/unslop` cleans AI prose tells from English docs, PR descriptions, and commit messages.
+- `/deslop` removes code-level slop directly from the diff. `/no-comments` spawns a strictly read-only reviewer to audit comments, then applies accepted deletions itself. `/unslop` cleans AI prose tells from English docs, PR descriptions, and commit messages.
 - `/correct` starts from recurring agent mistakes and encodes fixes. `/no-prose` audits existing docs, rules, and skills top-down and deletes prose that fails blinded ablation.
 
 Not in pstack:
