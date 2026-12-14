@@ -11,7 +11,7 @@ Strip code-level slop from the diff before commit. Run this skill directly in th
 Keep the three cleanup skills separate:
 
 - `/deslop` removes code-level slop from the diff.
-- `/no-comments` (`../no-comments/SKILL.md`) audits and removes comments through a strictly read-only reviewer.
+- `/no-comments` (`../no-comments/SKILL.md`) spawns a strictly read-only reviewer to audit comments, then applies accepted deletions itself.
 - `/unslop` (`../unslop/SKILL.md`) cleans AI prose tells from English docs, PR descriptions, and commit messages.
 
 ## Scope
