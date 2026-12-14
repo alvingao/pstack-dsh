@@ -21,8 +21,8 @@ test('parses quoted, plain, and folded frontmatter', () => {
 test('discovers all bundled pstack skills with valid invocation', () => {
   const { candidates, warnings } = discoverSkills(root)
   assert.equal(warnings.length, 0)
-  assert.equal(candidates.length, 60)
-  assert.equal(new Set(candidates.map(skill => skill.name)).size, 60)
+  assert.equal(candidates.length, 61)
+  assert.equal(new Set(candidates.map(skill => skill.name)).size, 61)
   for (const skill of candidates) {
     assert.match(skill.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     assert.ok(skill.description.length > 10)

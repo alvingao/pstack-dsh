@@ -17,6 +17,7 @@ These never come from upstream and can be edited freely:
 - `package.json`, `cordis.patch.yml`, `locale/`, `icon.svg`
 - `README.md`, `README.zh.md`, `NOTICE.md`, `UPSTREAM.md`
 - `docs/harness/dsh.md`, `docs/DETAIL.md`, `docs/DETAIL.zh.md`
+- `skills/deslop/`
 - `.github/`
 
 ## Hand-adapted upstream files

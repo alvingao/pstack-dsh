@@ -18,7 +18,7 @@ const cursorOnlyRules = [
   [/root agent's store/i, 'Cursor root agent store'],
   [/\bProject worker\b/i, 'Cursor Project worker'],
   [/(?:^|[\s`('"\[*])\/in-cloud\b/, 'Cursor /in-cloud command'],
-  [/(?:^|[\s`('"\[*])\/deslop\b/, 'Cursor /deslop command'],
+  [/\bcontrol-(?:ui|cli)\b/, 'Cursor control-ui/control-cli command'],
   [/agent-transcripts/, 'Cursor agent-transcripts path'],
 ]
 

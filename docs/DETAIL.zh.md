@@ -1,6 +1,6 @@
 # pstack for DeepSeek Harness（中文）
 
-pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它移植到 DeepSeek Harness：60 个技能、23 个 playbook、两份委派角色说明，以及按会话保持的粘性模式。
+pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它移植到 DeepSeek Harness：61 个技能（含 DSH 原生 `/deslop`）、23 个 playbook、两份委派角色说明，以及按会话保持的粘性模式。
 
 **致敬：** pstack 由 Lauren Tan（[poteto](https://x.com/poteto)）创建，以 MIT 许可证发布在 [`cursor/plugins`](https://github.com/cursor/plugins)。上游：<https://github.com/cursor/plugins/tree/main/pstack>。本仓库是独立移植，方法论和文字均来自 poteto。
 
@@ -19,7 +19,7 @@ pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它�
 - 子代理使用 `subagent`；没有 `subagent_type`、`readonly`、`run_in_background` 或 `environment` 字段。
 - 隔离使用 `git worktree`，不再有 Cursor cloud agents。
 - 模型角色使用精确的 `provider`/`model`/`reasoning_effort` 路由；`inherit-parent` 表示三项都不传。
-- Cursor 独有功能（Bugbot、Automations、Custom Modes、`cursor-team-kit`、`/loop`）会写一行 `Skipped on DSH: <step>. <reason>.` 后跳过。
+- Bugbot 在非琐碎 PR 中由 `skills/poteto-mode/playbooks/opening-a-pr.md` 的根会话扁平对抗评审修复循环替代，`/deslop` 作为 DSH 内置技能提供，`/loop` 对应 `create_goal` 与 `schedule_create`；其余 Cursor 独有功能（如 Automations）会写一行 `Skipped on DSH: <step>. <reason>.` 后跳过。
 
 ## 限制
 
