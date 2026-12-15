@@ -25,6 +25,8 @@ Run:
 
 [`/setup-pstack`](../../skills/setup-pstack/SKILL.md) calls DSH's `list_subagent_models`, asks for a reasoning budget, shows each role (code delegates, judgment, review panels), and asks what you want. It writes `.dsh/pstack-models.json` for this project, or `~/.dsh/pstack-models.json` for every workspace. Every loaded pstack skill reads the chosen file.
 
+The route file is version 2. It holds named profiles. Each profile has its own budget and routes, and one profile is active. Open the **Configure** page on the **Plugins → pstack** row to switch the active profile or edit routes without a conversation. `/setup-pstack` writes the same file.
+
 To let pstack use GLM, a gateway, or another provider, first open **Plugins → Subagent → Model selection** in DSH, enable it, and select the routes subagents may use. The policy is sampled when a top-level session is created, so start a new session before running setup again.
 
 With one authorized route, `/setup-pstack` uses it for every role, repeats panel seats, and says that vendor diversity is reduced. The budget still tunes reasoning: code and judgment can run at `high` or `max`, exploration at `low`. A role set to `inherit-parent` passes no route or effort and runs on the session's current model. Re-running `/setup-pstack` replaces the role file; the skill keeps the choices it recognizes.

@@ -84,6 +84,8 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 
 关闭模型选择时只有当前会话路由可用。Setup 会用同一路由填充所有角色、重复面板席位，并说明供应商多样性降低。即使只有一条路由，推理等级仍然有用：代码和判断可以用 `high` 或 `max`，探索可以用 `low`。
 
+路由文件是版本 2 格式：它保存多个命名 profile，每个 profile 有自己的 `budget` 和 `routes`，其中一个 profile 是 `activeProfile`。打开 **Plugins → pstack** 行的 **Configure** 页面，可以不经对话直接编辑 profile、切换激活的 profile 或修改路由。`/setup-pstack` 写入的是同一个文件。
+
 ## 命令
 
 | 命令 | 作用 |
@@ -97,10 +99,13 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 ## 目录结构
 
 ```text
-index.js                 DSH 插件入口：技能提供者 + /pstack-mode
+index.js                 DSH 插件入口：技能提供者 + /pstack-mode + 模型 API
 lib/skills.js            技能发现与 frontmatter 解析
 lib/routes.js            角色路由文件的读取与渲染
 lib/mode.js              粘性模式状态、命令、每轮提醒
+lib/models.js            profile 文件格式：解析、校验、写入
+lib/models-api.js        /pstack/api/models 的纯 JSON 处理器
+client.js                Plugins → pstack Configure 页面（Web 客户端）
 cordis.patch.yml         bundle 补丁行
 skills/                  61 个内置技能（英文）
 agents/                  委派角色说明（英文）

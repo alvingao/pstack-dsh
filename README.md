@@ -82,6 +82,8 @@ DSH authorizes child routes per session. To let pstack use GLM, a gateway, or an
 3. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a `large`/`medium`/`small` reasoning budget, and writes one route per role to `.dsh/pstack-models.json` (or the user-wide file).
 4. pstack reads that file on the next skill load. Every role route is listed in the loaded skill, and each `subagent` call passes `provider`, `model`, and `reasoning_effort` together. `inherit-parent` means omit all three.
 
+The route file is version 2. It holds named profiles; each profile carries its own `budget` and `routes`, and one profile is `activeProfile`. Open the **Configure** page on the **Plugins → pstack** row to edit profiles, switch the active profile, or change routes without a conversation. `/setup-pstack` writes the same file.
+
 With model selection off, only the session's current route is available. Setup then uses that route for every role, repeats panel seats, and says that vendor diversity is reduced. With one route you still get useful effort routing: code and judgment can run at `high` or `max` while exploration runs at `low`.
 
 ## Commands
@@ -97,10 +99,13 @@ With model selection off, only the session's current route is available. Setup t
 ## Repository layout
 
 ```text
-index.js                 DSH Host plugin: skill provider + /pstack-mode
+index.js                 DSH Host plugin: skill provider + /pstack-mode + models API
 lib/skills.js            discovery and frontmatter parsing
 lib/routes.js            role-route file reading and rendering
 lib/mode.js              sticky mode state, command, per-turn reminder
+lib/models.js            profile file format: parse, validate, write
+lib/models-api.js        pure JSON handlers for /pstack/api/models
+client.js                Plugins → pstack Configure page (web client)
 cordis.patch.yml         bundle patch row
 skills/                  61 bundled skills (English)
 agents/                  role briefs for delegates (English)
