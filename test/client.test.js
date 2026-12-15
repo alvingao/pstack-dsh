@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
+import { ROLE_ORDER, SEAT_LIMITS } from '../lib/models.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
@@ -182,6 +183,31 @@ test('profile reducers create, copy, rename, and delete correctly', () => {
   assert.deepEqual(Object.keys(deleted.profiles), ['a', 'b'])
 })
 
+test('reserved profile names are rejected and renames keep every profile', () => {
+  const { module } = loadClient()
+  const { profileNameIssue, withRenamedProfile } = module.helpers
+  assert.equal(profileNameIssue('__proto__', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('constructor', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('prototype', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('b', { a: {} }, undefined), null)
+  const renamed = withRenamedProfile(
+    { version: 2, activeProfile: 'a', profiles: { a: { routes: {} }, c: { routes: {} } } },
+    'b',
+  )
+  assert.equal(renamed.activeProfile, 'b')
+  assert.deepEqual(Object.keys(renamed.profiles), ['b', 'c'])
+  const reserved = withRenamedProfile(
+    { version: 2, activeProfile: 'a', profiles: JSON.parse('{"a":{"routes":{}},"__proto__":{"routes":{}}}') },
+    'b',
+  )
+  assert.deepEqual(Object.keys(reserved.profiles), ['b', '__proto__'])
+  assert.equal(Object.hasOwn(reserved.profiles, '__proto__'), true)
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.ok(dicts.en.nameReserved.length > 0, 'en carries nameReserved')
+  assert.ok(dicts.zh.nameReserved.length > 0, 'zh carries nameReserved')
+})
+
 test('route validity mirrors the authorized catalog', () => {
   const { module } = loadClient()
   const { buildCatalog, routeIssues, collectIssues } = module.helpers
@@ -224,6 +250,22 @@ test('route validity mirrors the authorized catalog', () => {
   assert.equal(collectIssues({ version: 2, profiles: { '': { routes: {} } } }, catalog).hasBlankName, true)
 })
 
+test('an empty or non-string reasoning_effort is invalid', () => {
+  const { module } = loadClient()
+  const { buildCatalog, routeIssues } = module.helpers
+  const catalog = buildCatalog([
+    { provider: 'p', providerName: 'P', model: 'm', modelName: 'M', efforts: ['high'], defaultEffort: 'high' },
+  ])
+  assert.deepEqual(plain(routeIssues({ provider: 'p', model: 'm', reasoning_effort: '' }, catalog)), ['invalidEffortValue'])
+  assert.deepEqual(plain(routeIssues({ provider: 'p', model: 'm', reasoning_effort: 5 }, catalog)), ['invalidEffortValue'])
+  assert.deepEqual(plain(routeIssues({ provider: 'p', model: 'm' }, catalog)), [])
+  assert.deepEqual(plain(routeIssues({ provider: 'p', model: 'm', reasoning_effort: 'high' }, catalog)), [])
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.ok(dicts.en.invalidEffortValue.length > 0, 'en carries invalidEffortValue')
+  assert.ok(dicts.zh.invalidEffortValue.length > 0, 'zh carries invalidEffortValue')
+})
+
 test('seat edits stay inside panels and single roles keep one route', () => {
   const { module } = loadClient()
   const { roleRows, editSeat, addSeat, removeSeat, collectIssues, buildCatalog } = module.helpers
@@ -257,4 +299,24 @@ test('seat edits stay inside panels and single roles keep one route', () => {
   }, catalog)
   assert.deepEqual(plain(emptySeats.byProfile.get('a')), [{ role: 'arena runners', seat: 0, codes: ['invalidShape'] }])
   assert.deepEqual(plain(roleRows('arena runners', [])), [{ seatIndex: 0, seatRow: false, removable: false }])
+})
+
+test('save is blocked while a load is in flight and enabled for a version-1 migration', () => {
+  const { module } = loadClient()
+  const { saveBlocked } = module.helpers
+  const base = { loading: false, saving: false, dirty: true, migration: false, activeIssues: [], hiddenIssues: false, blankName: false }
+  assert.equal(saveBlocked({ ...base, loading: true }), true, 'a load in flight blocks the save')
+  assert.equal(saveBlocked(base), false, 'a dirty draft saves')
+  assert.equal(saveBlocked({ ...base, saving: true }), true)
+  assert.equal(saveBlocked({ ...base, activeIssues: [{ role: 'bug-fix' }] }), true)
+  assert.equal(saveBlocked({ ...base, hiddenIssues: true }), true)
+  assert.equal(saveBlocked({ ...base, blankName: true }), true)
+  assert.equal(saveBlocked({ ...base, dirty: false, migration: false }), true, 'a clean version-2 draft does not save')
+  assert.equal(saveBlocked({ ...base, dirty: false, migration: true }), false, 'a version-1 file migrates without an edit')
+})
+
+test('client role constants stay in parity with the format module', () => {
+  const { module } = loadClient()
+  assert.deepEqual(plain(module.helpers.ROLE_ORDER), ROLE_ORDER)
+  assert.deepEqual(plain(module.helpers.SEAT_LIMITS), SEAT_LIMITS)
 })

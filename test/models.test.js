@@ -86,6 +86,18 @@ test('a missing or unknown active profile leaves no active routes', () => {
   assert.deepEqual(activeRoutes(routesLess), {})
 })
 
+test('a profile named "undefined" stays inactive without activeProfile', () => {
+  const config = parseConfig('{"version":2,"profiles":{"undefined":{"routes":{"bug-fix":' + JSON.stringify(ROUTE) + '}}}}')
+  assert.equal(activeRoutes(config), undefined)
+})
+
+test('a prototype-chain profile name resolves no profile', () => {
+  const proto = parseConfig('{"version":2,"activeProfile":"__proto__","profiles":{"large":{"routes":{}}}}')
+  assert.equal(activeRoutes(proto), undefined)
+  const constructor = parseConfig('{"version":2,"activeProfile":"constructor","profiles":{"large":{"routes":{}}}}')
+  assert.equal(activeRoutes(constructor), undefined)
+})
+
 test('malformed files report an error and no config', t => {
   const directory = tempDir('pstack-bad-')
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -228,7 +240,7 @@ test('validateConfig rejects a panel over the cap', () => {
     version: 2,
     activeProfile: 'default',
     profiles: {
-      default: { routes: { 'arena runners': [ROUTE, ROUTE, ROUTE, ROUTE], 'arena cross-judge pool': [ROUTE, ROUTE, ROUTE, ROUTE] } },
+      default: { routes: { 'arena runners': [ROUTE, ROUTE, ROUTE, ROUTE], 'arena cross-judge pool': [ROUTE, ROUTE, ROUTE] } },
     },
   }
   const errors = validateConfig(over, catalog)
@@ -243,7 +255,7 @@ test('validateConfig rejects a panel over the cap', () => {
   const atCap = {
     version: 2,
     activeProfile: 'default',
-    profiles: { default: { routes: { 'arena runners': [ROUTE, ROUTE, ROUTE] } } },
+    profiles: { default: { routes: { 'arena runners': [ROUTE, ROUTE, ROUTE], 'arena cross-judge pool': [ROUTE, ROUTE] } } },
   }
   assert.deepEqual(validateConfig(atCap, catalog), [])
 })
@@ -313,6 +325,25 @@ test('validateConfig checks every profile and rejects a blank profile name', () 
   assert.match(errors[1].message, /blank/)
 })
 
+test('a reserved profile name survives a read and fails validation', () => {
+  const text = '{"version":2,"profiles":{"__proto__":{"routes":{}},"a":{"routes":{}}}}'
+  const config = parseConfig(text)
+  assert.deepEqual(Object.keys(config.profiles), ['__proto__', 'a'])
+  assert.deepEqual(Object.keys(parseConfig(serializeConfig(config)).profiles), ['__proto__', 'a'])
+  const reserved = validateConfig(config).find(error => error.profile === '__proto__')
+  assert.ok(reserved !== undefined, 'the reserved name is reported')
+  assert.match(reserved.message, /reserved/)
+  const three = {
+    version: 2,
+    profiles: Object.fromEntries([
+      ['__proto__', { routes: {} }],
+      ['constructor', { routes: {} }],
+      ['prototype', { routes: {} }],
+    ]),
+  }
+  assert.deepEqual(validateConfig(three).map(error => error.profile), ['__proto__', 'constructor', 'prototype'])
+})
+
 test('authorizedCatalog reads the model-selection allowlist', async () => {
   const ctx = {
     get(name) {
@@ -373,6 +404,15 @@ test('authorizedCatalog answers an empty catalog without the llm service', async
   assert.deepEqual(await authorizedCatalog({ get: () => undefined }), { selectionEnabled: false, routes: [] })
   assert.deepEqual(await authorizedCatalog({}), { selectionEnabled: false, routes: [] })
   assert.deepEqual(await authorizedCatalog(undefined), { selectionEnabled: false, routes: [] })
+})
+
+test('authorizedCatalog propagates a model-selection failure', async () => {
+  const ctx = {
+    get: name => name === 'subagentModelSelection'
+      ? { allowedRoutes: () => { throw new Error('INVALID_MODEL_SELECTION_SETTINGS') } }
+      : undefined,
+  }
+  await assert.rejects(authorizedCatalog(ctx), /INVALID_MODEL_SELECTION_SETTINGS/)
 })
 
 function makeDeps(overrides = {}) {
@@ -593,6 +633,19 @@ test('PUT rejects a bad scope or project', async t => {
   )
   assert.equal(projectMissing.status, 400)
   assert.equal(projectMissing.body.error.code, 'INVALID_PROJECT')
+})
+
+test('PUT answers WRITE_FAILED when the write fails', async t => {
+  const { deps, home } = makeDeps({ writeConfig: () => { throw new Error('disk full') } })
+  const project = makeProject()
+  clean(t, project, home)
+  const { status, body } = await handleModelsApi(
+    { method: 'PUT', url: '/pstack/api/models', body: JSON.stringify({ scope: 'project', project, config: EMPTY_CONFIG }) },
+    deps,
+  )
+  assert.equal(status, 500)
+  assert.equal(body.error.code, 'WRITE_FAILED')
+  assert.match(body.error.message, /disk full/)
 })
 
 test('other methods answer 405', async () => {

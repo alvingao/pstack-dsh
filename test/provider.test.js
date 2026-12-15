@@ -168,3 +168,32 @@ test('a missing or unknown active profile gives the no-routes body', t => {
     assert.doesNotMatch(text, /Budget/)
   }
 })
+
+test('a profile named "undefined" does not become the active profile', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-undefined-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'pstack-models.json')
+  writeFileSync(file, JSON.stringify({
+    version: 2,
+    profiles: { undefined: { routes: { 'bug-fix': { provider: 'p', model: 'tiny', reasoning_effort: 'low' } } } },
+  }))
+  const text = renderRoutes(file)
+  assert.match(text, /no profile is active, so no role routes apply\. Every role inherits this session's route and effort\./)
+  assert.doesNotMatch(text, /Active profile/)
+  assert.doesNotMatch(text, /p\/tiny/)
+})
+
+test('a prototype-chain active profile gives the no-routes body', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-proto-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'pstack-models.json')
+  writeFileSync(file, JSON.stringify({
+    version: 2,
+    activeProfile: '__proto__',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'tiny', reasoning_effort: 'low' } } } },
+  }))
+  const text = renderRoutes(file)
+  assert.match(text, /no profile is active, so no role routes apply\. Every role inherits this session's route and effort\./)
+  assert.doesNotMatch(text, /Active profile/)
+  assert.doesNotMatch(text, /p\/tiny/)
+})
