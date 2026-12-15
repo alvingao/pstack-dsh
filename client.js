@@ -32,10 +32,11 @@ window.__ModuleLoader__.load({
     const PANEL_ROLES = new Set(['arena runners', 'arena cross-judge pool', 'interrogate reviewers'])
     const SEAT_LIMITS = {
       'arena runners': 3,
-      'arena cross-judge pool': 3,
+      'arena cross-judge pool': 2,
       'interrogate reviewers': 3,
     }
     const EMPTY_CONFIG = { version: 2, profiles: {} }
+    const RESERVED_PROFILE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
 
     function clone(value) {
       return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
@@ -60,6 +61,7 @@ window.__ModuleLoader__.load({
 
     function profileNameIssue(name, profiles, current) {
       if (typeof name !== 'string' || name.trim() === '') return 'nameBlank'
+      if (RESERVED_PROFILE_NAMES.has(name)) return 'nameReserved'
       if (name !== current && Object.hasOwn(profiles, name)) return 'nameDuplicate'
       return null
     }
@@ -84,10 +86,9 @@ window.__ModuleLoader__.load({
     function withRenamedProfile(draft, name) {
       const old = draft.activeProfile
       if (old === undefined || old === name || !Object.hasOwn(draft.profiles, old)) return draft
-      const profiles = {}
-      for (const key of Object.keys(draft.profiles)) {
-        profiles[key === old ? name : key] = draft.profiles[key]
-      }
+      const profiles = Object.fromEntries(
+        Object.keys(draft.profiles).map(key => [key === old ? name : key, draft.profiles[key]]),
+      )
       return { ...draft, activeProfile: name, profiles }
     }
 
@@ -189,6 +190,10 @@ window.__ModuleLoader__.load({
       const providerId = typeof value.provider === 'string' ? value.provider : ''
       const modelId = typeof value.model === 'string' ? value.model : ''
       if (modelId === '') return ['modelMissing']
+      if (value.reasoning_effort !== undefined
+        && (typeof value.reasoning_effort !== 'string' || value.reasoning_effort === '')) {
+        return ['invalidEffortValue']
+      }
       const entry = catalogEntry(catalog, providerId, modelId)
       if (entry === undefined) return ['invalidRoute']
       const effort = typeof value.reasoning_effort === 'string' && value.reasoning_effort !== '' ? value.reasoning_effort : null
@@ -230,6 +235,16 @@ window.__ModuleLoader__.load({
         if (rows.length > 0) byProfile.set(name, rows)
       }
       return { byProfile, hasBlankName }
+    }
+
+    /**
+     * Save is blocked while a load or a save runs, when no draft change or
+     * version-1 migration is pending, or while any row or profile name is
+     * invalid.
+     */
+    function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName }) {
+      return loading || saving || (!dirty && !migration)
+        || activeIssues.length > 0 || hiddenIssues || blankName
     }
 
     async function readResponse(response) {
@@ -310,6 +325,7 @@ window.__ModuleLoader__.load({
       deleteProfile: 'Delete',
       nameBlank: 'Enter a profile name.',
       nameDuplicate: 'That name is already used.',
+      nameReserved: 'That name is reserved.',
       needProfile: 'Select a profile first.',
       activeProfile: 'Active',
       noActiveProfile: 'No profile is active',
@@ -320,13 +336,14 @@ window.__ModuleLoader__.load({
       effortColumn: 'Effort',
       seatLabel: 'Seat',
       addSeat: 'Add seat',
-      seatLimitTitle: 'The seat limit is 3.',
+      seatLimitTitle: 'The seat limit is reached.',
       removeSeat: 'Remove',
       modelPlaceholder: 'Select a model',
       modelMissing: 'Select a model for this route.',
       effortNone: 'Not set',
       invalidRoute: 'This route is not authorized.',
       invalidEffort: 'This effort is not offered.',
+      invalidEffortValue: 'This effort must be a non-empty string.',
       invalidShape: 'This role must hold one route.',
       seatLimit: 'This panel holds too many seats.',
       hiddenInvalid: 'Another profile holds an invalid route.',
@@ -365,6 +382,7 @@ window.__ModuleLoader__.load({
       deleteProfile: '删除',
       nameBlank: '请输入预设名称。',
       nameDuplicate: '该名称已被使用。',
+      nameReserved: '该名称是保留名称。',
       needProfile: '请先选择一个预设。',
       activeProfile: '生效中',
       noActiveProfile: '没有生效的预设',
@@ -375,13 +393,14 @@ window.__ModuleLoader__.load({
       effortColumn: '推理力度',
       seatLabel: '席位',
       addSeat: '添加席位',
-      seatLimitTitle: '席位上限为 3。',
+      seatLimitTitle: '席位已达上限。',
       removeSeat: '移除',
       modelPlaceholder: '选择模型',
       modelMissing: '请为该路由选择模型。',
       effortNone: '未设置',
       invalidRoute: '该路由未获授权。',
       invalidEffort: '该推理力度不可用。',
+      invalidEffortValue: '该推理力度必须是非空字符串。',
       invalidShape: '该角色只能持有一个路由。',
       seatLimit: '该角色的席位过多。',
       hiddenInvalid: '另一个预设包含无效路由。',
@@ -498,7 +517,15 @@ window.__ModuleLoader__.load({
       const activeRows = activeProfile !== null ? issues.byProfile.get(activeProfile) ?? [] : []
       const hiddenIssues = [...issues.byProfile.keys()].some(name => name !== activeProfile)
       const saving = saveState !== null && saveState.kind === 'saving'
-      const saveBlocked = saving || !dirty || activeRows.length > 0 || hiddenIssues || issues.hasBlankName
+      const saveDisabled = saveBlocked({
+        loading,
+        saving,
+        dirty,
+        migration: data?.sourceVersion === 1,
+        activeIssues: activeRows,
+        hiddenIssues,
+        blankName: issues.hasBlankName,
+      })
 
       const refresh = useCallback(async () => {
         const id = sequence.current + 1
@@ -578,12 +605,13 @@ window.__ModuleLoader__.load({
       }
 
       function onNew() {
-        const issue = profileNameIssue(nameDraft, draft.profiles)
+        const name = nameDraft.trim()
+        const issue = profileNameIssue(name, draft.profiles)
         if (issue !== null) {
           setNameIssue(issue)
           return
         }
-        const next = withNewProfile(draft, nameDraft)
+        const next = withNewProfile(draft, name)
         setDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
@@ -591,12 +619,13 @@ window.__ModuleLoader__.load({
 
       function onDuplicate() {
         if (activeProfile === null) return
-        const issue = profileNameIssue(nameDraft, draft.profiles)
+        const name = nameDraft.trim()
+        const issue = profileNameIssue(name, draft.profiles)
         if (issue !== null) {
           setNameIssue(issue)
           return
         }
-        const next = withDuplicatedProfile(draft, nameDraft)
+        const next = withDuplicatedProfile(draft, name)
         setDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
@@ -604,12 +633,13 @@ window.__ModuleLoader__.load({
 
       function onRename() {
         if (activeProfile === null) return
-        const issue = profileNameIssue(nameDraft, draft.profiles, activeProfile)
+        const name = nameDraft.trim()
+        const issue = profileNameIssue(name, draft.profiles, activeProfile)
         if (issue !== null) {
           setNameIssue(issue)
           return
         }
-        const next = withRenamedProfile(draft, nameDraft)
+        const next = withRenamedProfile(draft, name)
         setDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
@@ -660,7 +690,7 @@ window.__ModuleLoader__.load({
       }
 
       async function onSave() {
-        if (saveBlocked) return
+        if (saveDisabled) return
         if (data?.exists === true && !window.confirm(t('saveConfirm'))) return
         setSaveState({ kind: 'saving' })
         try {
@@ -705,7 +735,7 @@ window.__ModuleLoader__.load({
           onProvider, onModel, onEffort, onAddSeat, onRemoveSeat,
         }),
         hiddenIssues ? h('p', { className: 'pstack-models-notice' }, t('hiddenInvalid')) : null,
-        h(FooterBar, { t, path: data.path, dirty, loading, saving, saveState, saveBlocked, onSave, onReload }),
+        h(FooterBar, { t, path: data.path, dirty, loading, saving, saveState, saveBlocked: saveDisabled, onSave, onReload }),
         h('p', { className: 'pstack-models-applyHint' }, t('applyHint')))
     }
 
@@ -1002,6 +1032,7 @@ window.__ModuleLoader__.load({
         catalogModels,
         routeIssues,
         collectIssues,
+        saveBlocked,
       },
     }
   },
