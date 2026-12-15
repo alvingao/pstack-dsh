@@ -10,7 +10,6 @@ import {
   SEAT_LIMITS,
   activeRoutes,
   authorizedCatalog,
-  emptyConfig,
   parseConfig,
   readConfig,
   serializeConfig,
@@ -20,6 +19,7 @@ import {
 
 const ROUTE = { provider: 'p', model: 'm', reasoning_effort: 'high' }
 const OTHER_ROUTE = { provider: 'p', model: 'm', reasoning_effort: 'low' }
+const EMPTY_CONFIG = { version: 2, activeProfile: 'default', profiles: { default: { routes: {} } } }
 
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
@@ -117,13 +117,13 @@ test('an absent file reads as absent', t => {
   assert.deepEqual(read, { exists: false, config: null, sourceVersion: null, error: null })
 })
 
-test('emptyConfig and serializeConfig round-trip', () => {
-  const text = serializeConfig(emptyConfig())
+test('serializeConfig round-trips an empty config', () => {
+  const text = serializeConfig(EMPTY_CONFIG)
   assert.ok(text.endsWith('\n'), 'trailing newline')
   assert.ok(!text.endsWith('\n\n'), 'one trailing newline')
   assert.ok(text.includes('"version": 2'), '2-space indent')
   assert.ok(!text.includes('updatedAt'), 'no updatedAt')
-  assert.deepEqual(parseConfig(text), emptyConfig())
+  assert.deepEqual(parseConfig(text), EMPTY_CONFIG)
 })
 
 test('serializeConfig orders keys per the writer contract', () => {
@@ -582,13 +582,13 @@ test('PUT rejects a bad scope or project', async t => {
   const project = makeProject()
   clean(t, project, home)
   const scope = await handleModelsApi(
-    { method: 'PUT', url: '/pstack/api/models', body: JSON.stringify({ scope: 'team', project, config: emptyConfig() }) },
+    { method: 'PUT', url: '/pstack/api/models', body: JSON.stringify({ scope: 'team', project, config: EMPTY_CONFIG }) },
     deps,
   )
   assert.equal(scope.status, 400)
   assert.equal(scope.body.error.code, 'INVALID_SCOPE')
   const projectMissing = await handleModelsApi(
-    { method: 'PUT', url: '/pstack/api/models', body: JSON.stringify({ scope: 'project', config: emptyConfig() }) },
+    { method: 'PUT', url: '/pstack/api/models', body: JSON.stringify({ scope: 'project', config: EMPTY_CONFIG }) },
     deps,
   )
   assert.equal(projectMissing.status, 400)
