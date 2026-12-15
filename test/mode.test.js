@@ -97,8 +97,8 @@ test('the reminder reads the workspace route file', async t => {
 test('the reminder falls back to the session header cwd when the workingDirectory service is unusable', async t => {
   const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
   t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
   for (const directory of [home, workspace]) mkdirSync(join(directory, '.dsh'), { recursive: true })
   writeFileSync(
     join(home, '.dsh', 'pstack-models.json'),
@@ -124,5 +124,56 @@ test('the reminder falls back to the session header cwd when the workingDirector
       assert.match(text, /workspace-model/)
       assert.doesNotMatch(text, /user-wide-model/)
     }
+  })
+})
+
+test('the reminder shows the active profile line for a version-2 file', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(workspace, '.dsh'), { recursive: true })
+  writeFileSync(
+    join(workspace, '.dsh', 'pstack-models.json'),
+    JSON.stringify({
+      version: 2,
+      activeProfile: 'large',
+      profiles: { large: { budget: 'large', routes: { 'feature, refactoring': { provider: 'p', model: 'big', reasoning_effort: 'high' } } } },
+    }),
+  )
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    const decision = await preStepWith(() => ({ get: () => workspace }))(
+      { agent: { session: sessionWith([run('on')]) }, step: 1, signal: { aborted: false } },
+      async () => ({ kind: 'accept', messages: [] }),
+    )
+    const text = decision.messages.at(-1).content[0].text
+    assert.match(text, /Active profile: `large`\./)
+    assert.match(text, /p\/big/)
+  })
+})
+
+test('the reminder shows the no-profile body when no profile is active', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(workspace, '.dsh'), { recursive: true })
+  writeFileSync(
+    join(workspace, '.dsh', 'pstack-models.json'),
+    JSON.stringify({
+      version: 2,
+      profiles: { large: { budget: 'large', routes: { 'feature, refactoring': { provider: 'p', model: 'big', reasoning_effort: 'high' } } } },
+    }),
+  )
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    const decision = await preStepWith(() => ({ get: () => workspace }))(
+      { agent: { session: sessionWith([run('on')]) }, step: 1, signal: { aborted: false } },
+      async () => ({ kind: 'accept', messages: [] }),
+    )
+    const text = decision.messages.at(-1).content[0].text
+    assert.match(text, /no profile is active, so no role routes apply/)
+    assert.match(text, /Configure page/)
+    assert.doesNotMatch(text, /p\/big/)
+    assert.doesNotMatch(text, /Active profile/)
   })
 })
