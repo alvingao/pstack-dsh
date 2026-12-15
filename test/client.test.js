@@ -127,7 +127,7 @@ function renderModelsForm(overrides = {}) {
     data,
     overrides.draft ?? plain(data.config),
     null,
-    false,
+    overrides.loading ?? false,
     '',
     null,
     overrides.saveState ?? null,
@@ -451,6 +451,52 @@ test('one editors fieldset disables every editing control while a save runs', ()
   }
 })
 
+test('a load in flight makes every editing control read-only', () => {
+  const routes = Object.fromEntries(ROLE_ORDER.map(role => [role, { provider: 'p', model: 'm' }]))
+  const draft = { version: 2, activeProfile: 'a', profiles: { a: { routes } } }
+  const projects = [{ path: '/proj', title: 'proj' }]
+  const controls = loading => {
+    const tree = renderModelsForm({ loading, projects, draft })
+    const bar = findElements(tree, node => typeof node.type === 'function' && 'onScopeChange' in node.props)[0]
+    const renderedBar = bar.type(bar.props)
+    const byLabel = label => findElements(renderedBar, node => node.type === 'button')
+      .find(button => button.children.join('') === label)
+    const section = findElements(tree, node => typeof node.type === 'function' && 'onSelectProfile' in node.props)[0]
+    const renderedSection = section.type(section.props)
+    const table = findElements(tree, node => typeof node.type === 'function' && 'routes' in node.props && 'onProvider' in node.props)[0]
+    const rows = findElements(table.type(table.props), node => typeof node.type === 'function' && 'row' in node.props)
+    return {
+      scopeProject: byLabel('scopeProject'),
+      scopeUser: byLabel('scopeUser'),
+      projectSelect: findElements(renderedBar, node => node.type === 'select')[0],
+      fieldset: findElements(tree, node => node.type === 'fieldset')[0],
+      chips: findElements(renderedSection, node => node.type === 'button'
+        && String(node.props.className).includes('pstack-models-profile')),
+      selects: rows.flatMap(row => findElements(row.type(row.props), node => node.type === 'select')),
+    }
+  }
+  const during = controls(true)
+  assert.equal(during.scopeProject.props.disabled, true, 'the project scope button is disabled while loading')
+  assert.equal(during.scopeUser.props.disabled, true, 'the user scope button is disabled while loading')
+  assert.equal(during.projectSelect.props.disabled, true, 'the project select is disabled while loading')
+  assert.equal(during.fieldset.props.disabled, true, 'the editors fieldset is disabled while loading')
+  assert.equal(during.chips.length, 1, 'the profile chip renders')
+  assert.equal(during.chips[0].props.disabled, true, 'the profile chip is disabled while loading')
+  assert.equal(during.selects.length, ROLE_ORDER.length * 3, 'three selects render for every role')
+  for (const select of during.selects) {
+    assert.equal(select.props.disabled, true, 'a role select is disabled while loading')
+  }
+  const idle = controls(false)
+  assert.equal(idle.scopeProject.props.disabled, false, 'the project scope button is enabled when idle')
+  assert.equal(idle.scopeUser.props.disabled, false, 'the user scope button is enabled when idle')
+  assert.equal(idle.projectSelect.props.disabled, false, 'the project select is enabled when idle')
+  assert.equal(idle.fieldset.props.disabled, false, 'the editors fieldset is enabled when idle')
+  assert.equal(idle.chips[0].props.disabled, false, 'the profile chip is enabled when idle')
+  for (const select of idle.selects) {
+    assert.equal(select.props.disabled, false, 'a role select is enabled when idle')
+  }
+})
+
 test('a reserved profile name from the loaded file blocks the save with a notice', () => {
   const { module } = loadClient()
   const { buildCatalog, collectIssues, saveBlocked } = module.helpers
@@ -476,13 +522,43 @@ test('a reserved profile name from the loaded file blocks the save with a notice
 test('a project change in user scope keeps the draft and asks nothing', () => {
   assert.match(
     source,
-    /onProjectChange\(next\) \{[\s\S]{0,120}?scope === 'user'[\s\S]{0,60}?keepDraft\.current = true[\s\S]{0,40}?confirmDiscard\(\)/,
-    'the user-scope branch sets the ref and skips the confirm',
+    /onProjectChange\(next\) \{[\s\S]{0,120}?scope === 'user'[\s\S]{0,80}?keepDraftFor\.current = sequence\.current \+ 1[\s\S]{0,40}?confirmDiscard\(\)/,
+    'the user-scope branch names the next refresh and skips the confirm',
   )
   assert.match(
     source,
-    /setData\(body\)[\s\S]{0,120}?const keep = keepDraft\.current\s*keepDraft\.current = false[\s\S]{0,40}?if \(!keep\) \{[\s\S]{0,80}?setDraft\(/,
-    'refresh replaces the draft only when the ref is false',
+    /const id = sequence\.current \+ 1\n\s*sequence\.current = id\n\s*const \{ keep, next \} = claimsKeepDraft\(keepDraftFor\.current, id\)\n\s*keepDraftFor\.current = next/,
+    'refresh claims the keep-draft flag for its own id right after it takes the id',
+  )
+  assert.match(
+    source,
+    /setData\(body\)[\s\S]{0,80}?if \(!keep\) \{[\s\S]{0,120}?setDraft\(/,
+    'refresh replaces the draft only when no refresh claimed the flag',
+  )
+})
+
+test('claimsKeepDraft lets only the named refresh id keep the draft', () => {
+  const { module } = loadClient()
+  const { claimsKeepDraft } = module.helpers
+  const claimed = claimsKeepDraft(4, 4)
+  assert.deepEqual(plain(claimed), { keep: true, next: null }, 'the matching id claims')
+  assert.deepEqual(plain(claimsKeepDraft(claimed.next, 4)), { keep: false, next: null }, 'the claim clears the flag, so it claims once')
+  assert.deepEqual(plain(claimsKeepDraft(4, 5)), { keep: false, next: 4 }, 'a different id does not claim')
+  assert.deepEqual(plain(claimsKeepDraft(null, 5)), { keep: false, next: null }, 'a cleared flag never claims')
+})
+
+test('reconcileProject moves a vanished project to a live selection', () => {
+  const { module } = loadClient()
+  const { reconcileProject } = module.helpers
+  const projects = [{ path: '/a', title: 'A' }, { path: '/b', title: 'B' }]
+  assert.equal(reconcileProject('/a', 'project', projects), undefined, 'a present project returns undefined')
+  assert.deepEqual(plain(reconcileProject('/gone', 'project', projects)), { project: '/a', scope: 'project' }, 'a missing project with other projects returns the first')
+  assert.deepEqual(plain(reconcileProject('/gone', 'project', [])), { project: null, scope: 'user' }, 'a missing project with none in project scope drops to user')
+  assert.deepEqual(plain(reconcileProject('/gone', 'user', [])), { project: null, scope: 'user' }, 'a missing project with none in user scope clears the project')
+  assert.match(
+    source,
+    /const change = reconcileProject\(project, scope, body\.projects\)\n\s*if \(change !== undefined\) \{[\s\S]{0,120}?setProject\(change\.project\)[\s\S]{0,60}?setScope\(change\.scope\)[\s\S]{0,20}?return/,
+    'refresh reconciles the project before it applies the loaded document',
   )
 })
 
