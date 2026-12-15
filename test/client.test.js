@@ -123,8 +123,7 @@ test('summary view returns one localized sentence and page view the form', () =>
   const { registrations } = applyClient(loadClient().module)
   const t = key => key
   const summary = registrations[0].component({ t, view: 'summary' })
-  assert.equal(summary.type, 'p')
-  assert.deepEqual(Array.from(summary.children), ['summary'])
+  assert.equal(summary, 'summary')
   const page = registrations[0].component({ t, view: 'page', form: { stale: true } })
   assert.equal(typeof page.type, 'function')
   assert.equal(page.props.t, t)
@@ -197,7 +196,7 @@ test('route validity mirrors the authorized catalog', () => {
   assert.deepEqual(plain(routeIssues({ provider: 'p', model: 'm', reasoning_effort: 'low' }, catalog)), ['invalidEffort'])
   assert.deepEqual(plain(routeIssues({ provider: 'p', model: 'x' }, catalog)), ['invalidRoute'])
   assert.deepEqual(plain(routeIssues({ provider: 'q', model: 'm' }, catalog)), ['invalidRoute'])
-  assert.deepEqual(plain(routeIssues({ provider: 'p' }, catalog)), ['invalidRoute'])
+  assert.deepEqual(plain(routeIssues({ provider: 'p' }, catalog)), ['modelMissing'])
   const issues = collectIssues({
     version: 2,
     activeProfile: 'a',

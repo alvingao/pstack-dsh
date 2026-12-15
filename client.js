@@ -188,6 +188,7 @@ window.__ModuleLoader__.load({
       if (!isRouteObject(value)) return ['invalidRoute']
       const providerId = typeof value.provider === 'string' ? value.provider : ''
       const modelId = typeof value.model === 'string' ? value.model : ''
+      if (modelId === '') return ['modelMissing']
       const entry = catalogEntry(catalog, providerId, modelId)
       if (entry === undefined) return ['invalidRoute']
       const effort = typeof value.reasoning_effort === 'string' && value.reasoning_effort !== '' ? value.reasoning_effort : null
@@ -270,8 +271,9 @@ window.__ModuleLoader__.load({
       const lines = [message]
       for (const item of Array.isArray(error?.errors) ? error.errors : []) {
         if (item === null || typeof item !== 'object') continue
-        const place = typeof item.role === 'string'
-          ? item.seat === undefined ? item.role : `${item.role} (seat ${item.seat})`
+      const place = typeof item.role === 'string'
+          ? `${typeof item.profile === 'string' ? `${item.profile} · ` : ''}${item.role}`
+            + (item.seat === undefined ? '' : ` (seat ${item.seat})`)
           : ''
         if (typeof item.message === 'string') lines.push(place !== '' ? `${place}: ${item.message}` : item.message)
       }
@@ -321,6 +323,7 @@ window.__ModuleLoader__.load({
       seatLimitTitle: 'The seat limit is 3.',
       removeSeat: 'Remove',
       modelPlaceholder: 'Select a model',
+      modelMissing: 'Select a model for this route.',
       effortNone: 'Not set',
       invalidRoute: 'This route is not authorized.',
       invalidEffort: 'This effort is not offered.',
@@ -375,6 +378,7 @@ window.__ModuleLoader__.load({
       seatLimitTitle: '席位上限为 3。',
       removeSeat: '移除',
       modelPlaceholder: '选择模型',
+      modelMissing: '请为该路由选择模型。',
       effortNone: '未设置',
       invalidRoute: '该路由未获授权。',
       invalidEffort: '该推理力度不可用。',
@@ -388,7 +392,6 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .pstack-models-root{display:flex;flex-direction:column;}
-.pstack-models-summary{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
 .pstack-models-status{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
 .pstack-models-statusError{color:var(--dsw-alias-label-error);}
 .pstack-models-statusSuccess{color:var(--dsw-alias-state-business-primary);}
@@ -463,7 +466,7 @@ window.__ModuleLoader__.load({
 
     function ModelsPage(props) {
       const { t, view } = props
-      if (view === 'summary') return h('p', { className: 'pstack-models-summary' }, t('summary'))
+      if (view === 'summary') return t('summary')
       return h(ModelsForm, { t })
     }
 
@@ -694,7 +697,7 @@ window.__ModuleLoader__.load({
         loading || loadError !== null ? h(StatusLine, { t, loading, loadError }) : null,
         h(Notices, { t, data }),
         h(ProfileSection, {
-          t, draft, activeProfile, shadowed: data.shadowed, nameDraft, nameIssue,
+          t, draft, activeProfile, shadowed: data.shadowedBy, nameDraft, nameIssue,
           onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft,
         }),
         h(RolesTable, {
@@ -753,8 +756,8 @@ window.__ModuleLoader__.load({
       if (data.envOverride) {
         items.push(h('p', { key: 'env', className: 'pstack-models-notice' }, `${t('noticeEnv')} ${data.envOverride}`))
       }
-      if (data.shadowed) {
-        items.push(h('p', { key: 'shadowed', className: 'pstack-models-notice' }, `${t('noticeShadowed')} ${data.shadowed}`))
+      if (data.shadowedBy) {
+        items.push(h('p', { key: 'shadowed', className: 'pstack-models-notice' }, `${t('noticeShadowed')} ${data.shadowedBy}`))
       }
       if (data.exists === true && data.config === null && data.error) {
         items.push(h('p', { key: 'read', className: 'pstack-models-notice pstack-models-noticeError' }, `${t('readFailed')} ${data.error}`))
