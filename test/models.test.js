@@ -654,3 +654,19 @@ test('other methods answer 405', async () => {
   assert.equal(status, 405)
   assert.equal(body.error.code, 'METHOD_NOT_ALLOWED')
 })
+
+test('normalizeConfig honors the version key', () => {
+  assert.throws(() => parseConfig('{"version":2,"activeProfile":"large"}'), /profiles must be an object/)
+  assert.throws(() => parseConfig('{"version":3,"profiles":{}}'), /unsupported version 3/)
+  assert.throws(() => parseConfig('{"version":0,"routes":{}}'), /unsupported version 0/)
+  assert.deepEqual(parseConfig('{"version":1,"routes":{}}'), EMPTY_CONFIG, 'version 1 reads as the default profile')
+  assert.deepEqual(parseConfig('{"routes":{}}'), EMPTY_CONFIG, 'a versionless file reads as version 1')
+  assert.deepEqual(parseConfig('{"profiles":{}}'), { version: 2, profiles: {} }, 'a profiles file reads as version 2')
+})
+
+test('serialization keeps an own __proto__ role key', () => {
+  const text = serializeConfig(parseConfig('{"version":2,"profiles":{"a":{"routes":{"__proto__":"inherit-parent","custom role":"inherit-parent"}}}}'))
+  const round = JSON.parse(text)
+  assert.deepEqual(Object.keys(round.profiles.a.routes).sort(), ['__proto__', 'custom role'])
+  assert.equal(Object.hasOwn(round.profiles.a.routes, '__proto__'), true)
+})

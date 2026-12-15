@@ -90,6 +90,93 @@ function applyClient(module) {
   return { registrations, localeCalls, effects }
 }
 
+function loadClientWithReact(React) {
+  const loads = []
+  const require = id => {
+    if (id === 'react') return React
+    throw new Error(`unexpected require: ${id}`)
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load: definition => loads.push(definition) } },
+    require,
+    console,
+    fetch: () => Promise.reject(new Error('fetch must not run at load time')),
+    URLSearchParams,
+    confirm: () => true,
+  }
+  vm.runInContext(source, vm.createContext(sandbox), { filename: 'client.js' })
+  assert.equal(loads.length, 1, 'expected exactly one module load')
+  return loads[0].factory(require)
+}
+
+/** Render ModelsForm once, with the state values in hook-call order. */
+function renderModelsForm(overrides = {}) {
+  const data = overrides.data ?? {
+    path: '/home/.dsh/pstack-models.json',
+    exists: true,
+    sourceVersion: 2,
+    config: { version: 2, activeProfile: 'a', profiles: { a: { routes: {} } } },
+    projects: overrides.projects ?? [],
+    routes: [],
+    shadowedBy: null,
+    envOverride: null,
+  }
+  const states = [
+    'user',
+    null,
+    data,
+    overrides.draft ?? plain(data.config),
+    null,
+    false,
+    '',
+    null,
+    overrides.saveState ?? null,
+    0,
+  ]
+  let cursor = 0
+  const React = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      const value = cursor < states.length ? states[cursor] : initial
+      cursor += 1
+      return [value, () => {}]
+    },
+    useEffect() {
+      return undefined
+    },
+    useMemo(factory) {
+      return factory()
+    },
+    useCallback(factory) {
+      return factory()
+    },
+    useRef(initial) {
+      return { current: initial }
+    },
+    useId() {
+      return 'client-test'
+    },
+  }
+  const module = loadClientWithReact(React)
+  const { registrations } = applyClient(module)
+  const page = registrations[0].component({ t: key => key, view: 'page' })
+  return page.type(page.props)
+}
+
+/** Collect every stub element that matches, depth first. */
+function findElements(node, predicate, found = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return found
+  if (Array.isArray(node)) {
+    for (const child of node) findElements(child, predicate, found)
+    return found
+  }
+  if (predicate(node)) found.push(node)
+  findElements(node.children, predicate, found)
+  return found
+}
+
 test('registers the models page into the plugins.row.config slot', () => {
   const { module, requires } = loadClient()
   const { registrations, localeCalls, effects } = applyClient(module)
@@ -319,4 +406,129 @@ test('client role constants stay in parity with the format module', () => {
   const { module } = loadClient()
   assert.deepEqual(plain(module.helpers.ROLE_ORDER), ROLE_ORDER)
   assert.deepEqual(plain(module.helpers.SEAT_LIMITS), SEAT_LIMITS)
+})
+
+test('a profile switch resets the draft to the loaded config after a confirm', () => {
+  const { module } = loadClient()
+  const { withSwitchedProfile } = module.helpers
+  const base = {
+    version: 2,
+    activeProfile: 'a',
+    profiles: { a: { routes: { 'bug-fix': 'inherit-parent' } }, b: { routes: {} } },
+  }
+  const frozen = plain(base)
+  const draft = {
+    version: 2,
+    activeProfile: 'a',
+    profiles: { a: { routes: { 'bug-fix': { provider: 'p', model: 'm' } } }, b: { routes: {} } },
+  }
+  const switched = withSwitchedProfile(draft, base, 'b')
+  assert.equal(switched.activeProfile, 'b', 'the chosen profile becomes active')
+  assert.deepEqual(plain(switched), { ...plain(base), activeProfile: 'b' }, 'the draft edits vanish')
+  assert.deepEqual(plain(base), frozen, 'the loaded config is not mutated')
+})
+
+test('one editors fieldset disables every editing control while a save runs', () => {
+  const idle = renderModelsForm()
+  const saving = renderModelsForm({ saveState: { kind: 'saving' } })
+  const fieldsets = findElements(saving, node => node.type === 'fieldset')
+  assert.equal(fieldsets.length, 1, 'exactly one fieldset wraps the editors')
+  assert.equal(fieldsets[0].props.className, 'pstack-models-editors')
+  assert.equal(fieldsets[0].props.disabled, true, 'the fieldset is disabled while a save runs')
+  assert.deepEqual(
+    fieldsets[0].children.map(child => child.type.name),
+    ['ProfileSection', 'RolesTable'],
+    'the fieldset wraps the profile and roles editors',
+  )
+  assert.equal(
+    findElements(idle, node => node.type === 'fieldset')[0].props.disabled,
+    false,
+    'the fieldset is enabled when no save runs',
+  )
+  const reset = source.match(/\.pstack-models-editors\{[^}]*\}/)?.[0] ?? ''
+  for (const declaration of ['margin:0', 'padding:0', 'border:0', 'min-width:0']) {
+    assert.ok(reset.includes(declaration), `the fieldset reset sets ${declaration}`)
+  }
+})
+
+test('a reserved profile name from the loaded file blocks the save with a notice', () => {
+  const { module } = loadClient()
+  const { buildCatalog, collectIssues, saveBlocked } = module.helpers
+  const catalog = buildCatalog([])
+  const issues = collectIssues(
+    { version: 2, profiles: JSON.parse('{"__proto__":{"routes":{}},"a":{"routes":{}}}') },
+    catalog,
+  )
+  assert.deepEqual(plain(issues.reservedNames), ['__proto__'], 'the reserved name is reported')
+  assert.deepEqual(plain(collectIssues({ version: 2, profiles: { a: { routes: {} } } }, catalog).reservedNames), [])
+  const open = {
+    loading: false, saving: false, dirty: true, migration: false,
+    activeIssues: [], hiddenIssues: false, blankName: false,
+  }
+  assert.equal(saveBlocked({ ...open, reservedNames: ['__proto__'] }), true, 'a reserved name blocks the save')
+  assert.equal(saveBlocked({ ...open, reservedNames: [] }), false, 'no reserved name keeps the save open')
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.equal(dicts.en.nameReservedNotice, 'Rename or delete the reserved profile:')
+  assert.equal(dicts.zh.nameReservedNotice, '重命名或删除保留名称的预设：')
+})
+
+test('a project change in user scope keeps the draft and asks nothing', () => {
+  assert.match(
+    source,
+    /onProjectChange\(next\) \{[\s\S]{0,120}?scope === 'user'[\s\S]{0,60}?keepDraft\.current = true[\s\S]{0,40}?confirmDiscard\(\)/,
+    'the user-scope branch sets the ref and skips the confirm',
+  )
+  assert.match(
+    source,
+    /setData\(body\)[\s\S]{0,120}?const keep = keepDraft\.current\s*keepDraft\.current = false[\s\S]{0,40}?if \(!keep\) \{[\s\S]{0,80}?setDraft\(/,
+    'refresh replaces the draft only when the ref is false',
+  )
+})
+
+test('the hidden notice names each profile and a blank name gets a notice', () => {
+  const { module } = loadClient()
+  const { buildCatalog, collectIssues, describeHiddenIssues } = module.helpers
+  const catalog = buildCatalog([{ provider: 'p', providerName: 'P', model: 'm', efforts: ['high'] }])
+  const issues = collectIssues({
+    version: 2,
+    activeProfile: 'a',
+    profiles: {
+      a: { routes: {} },
+      cheap: {
+        routes: {
+          'bug-fix': { provider: 'q', model: 'm' },
+          'arena runners': [{ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }, { provider: 'q', model: 'm' }],
+        },
+      },
+      older: { routes: { hillclimb: 'x' } },
+    },
+  }, catalog)
+  assert.equal(describeHiddenIssues(issues, 'a'), 'cheap (bug-fix, arena runners, seat 3); older (hillclimb).')
+  assert.equal(describeHiddenIssues(issues, 'cheap'), 'older (hillclimb).', 'the active profile is skipped')
+  assert.equal(
+    describeHiddenIssues(collectIssues({ version: 2, activeProfile: 'a', profiles: { a: { routes: {} } } }, catalog), 'a'),
+    null,
+    'no hidden issue gives no line',
+  )
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.equal(dicts.en.nameBlankNotice, 'A profile has a blank name. Rename it.')
+  assert.equal(dicts.zh.nameBlankNotice, '有一个预设名称为空，请重命名。')
+})
+
+test('the project scope button is disabled when no project is open', () => {
+  const scopeButtons = tree => {
+    const bar = findElements(tree, node => typeof node.type === 'function' && 'onScopeChange' in node.props)[0]
+    const rendered = bar.type(bar.props)
+    const byLabel = label => findElements(rendered, node => node.type === 'button')
+      .find(button => button.children.join('') === label)
+    return { project: byLabel('scopeProject'), user: byLabel('scopeUser') }
+  }
+  const empty = scopeButtons(renderModelsForm({ projects: [] }))
+  assert.equal(empty.project.props.disabled, true, 'no project disables the project button')
+  assert.equal(empty.project.props.title, 'noProjects', 'the title explains the disabled state')
+  assert.equal(empty.user.props.disabled, false, 'the user button stays enabled')
+  const open = scopeButtons(renderModelsForm({ projects: [{ path: '/proj', title: 'proj' }] }))
+  assert.equal(open.project.props.disabled, false, 'an open project keeps the button enabled')
 })
