@@ -1,10 +1,6 @@
 /**
  * `@tanyun/pstack-dsh` client module: the pstack models settings page.
- *
- * The Host half serves `/pstack/api/models` (issue #13 contract, section 2).
- * This page reads and writes that API from the Plugin Manager's
- * `plugins.row.config` slot. Plain React elements only: no JSX, no bundler,
- * and no Harness Client package imports.
+ * Plain React elements only: no JSX, no bundler, no Harness Client package imports.
  */
 
 window.__ModuleLoader__.load({
@@ -145,13 +141,6 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /**
-     * One row per single role and per seat. A seat row edits one entry of a
-     * panel's array; every other row replaces the role's whole value. An
-     * array where the file does not allow one collapses to its first entry,
-     * and an empty array collapses to one implicit row so `Add seat` stays
-     * reachable.
-     */
     function roleRows(role, value) {
       if (Array.isArray(value) && PANEL_ROLES.has(role) && value.length > 0) {
         return value.map((seat, index) => ({ seatIndex: index, value: seat, seatRow: true, removable: true }))
@@ -201,10 +190,7 @@ window.__ModuleLoader__.load({
       return []
     }
 
-    /**
-     * Row issues for every profile, not only the active one: a save sends the
-     * whole config, so a broken route in a hidden profile must block it too.
-     */
+    /** Issues for every profile, because a save sends every profile. */
     function collectIssues(draft, catalog) {
       const byProfile = new Map()
       let hasBlankName = false
@@ -237,11 +223,7 @@ window.__ModuleLoader__.load({
       return { byProfile, hasBlankName }
     }
 
-    /**
-     * Save is blocked while a load or a save runs, when no draft change or
-     * version-1 migration is pending, or while any row or profile name is
-     * invalid.
-     */
+    /** Save is blocked while a load or save runs, without a pending change or migration, or while any row or name is invalid. */
     function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName }) {
       return loading || saving || (!dirty && !migration)
         || activeIssues.length > 0 || hiddenIssues || blankName
