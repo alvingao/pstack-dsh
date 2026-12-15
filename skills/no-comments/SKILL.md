@@ -33,6 +33,7 @@ Use the caller's files or diff. Otherwise use the diff against the merge base wi
    - For unread callees or out-of-scope callee side effects, keep existing guards and call order intact, report the callee blocker open, and route any explanatory comment on that kept guard to Step 5's encode-then-delete decision instead of deleting it in Step 4.
    - Reshape flags on in-scope our-code surprises stay actionable once verified against callee source, provided the refactor fixes the surprise safely instead of bypassing a needed guard. Do not convert those comments into keeps. A keep survives only with proof it is about something we cannot change.
    - Reject a valid, in-scope proposed deletion target only with an exact keep-list exception and scoped proof. Defer explanatory comments on guards kept for out-of-scope or unread callees to Step 5.
+   - Existing repository style is not a keep-list exception. To keep a comment class, name it in the keep list and apply it consistently. Do not reject an accepted deletion because other files use the same comment style.
    - Audit the scope for missed lint and TypeScript suppressions. Correctness or safety suppressions stay actionable `MUST KILL`s.
    - Before accepting thin `IMPORTANT` or `do not remove` deletion targets or keeps, trace their symbol or follow the **why** skill (`../why/SKILL.md`) on it.
    - If a proposed deletion target is ambiguous, keep it in the accepted deletion list. If a proposed keep is refuted or still ambiguous, move it to the accepted deletion list.

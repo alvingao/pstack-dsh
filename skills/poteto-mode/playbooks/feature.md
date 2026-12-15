@@ -1,6 +1,6 @@
 ### Feature
 
-**You own the design. Plan, review, verify.** Delegate implementation. Stay in the lead.
+**You own the design, triage, and integration. Delegate implementation. Keep formal code review with the blinded pre-PR seats. Stay in the lead.**
 
 1. Trace the affected subsystem.
 2. `architect` for the shape.
@@ -15,6 +15,8 @@
    Use the **sequence-verifiable-units** principle skill, building, verifying, and committing each small unit before the next.
 7. If the design is contested, `interrogate` before shipping.
 8. Run **Opening a PR**.
+
+The lead does not patch a worker's diff. When the lead finds a defect, record it for the pre-PR review or dispatch a fresh fixer.
 
 DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent), so a delegated worker cannot fan out internally. The root lead owns the checkpoint inline and fans out from the root after the blocking phase. Keep code-coupled work, such as one feature or one migration, on one worker spawned by the root lead. Fan out in parallel from the root for slices that produce independent artifacts, such as audits, cross-subsystem investigations, and competing experiments. Rewrite the checkpoint at phase boundaries. Spawn a fresh worker instead of chaining interrupts.
 

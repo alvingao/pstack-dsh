@@ -114,7 +114,7 @@ A long chat accumulates context from the last task. When you change subjects, sa
 
 ## Give parallel work its own worktree
 
-If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. DSH runs subagents locally and has no cloud subagents, so isolate work with `git worktree`. When the parent session itself needs an isolated checkout, use `enter_worktree` and `exit_worktree` so its subagents inherit that directory. For parallel subagents, create one `git worktree` per writer and instruct each subagent to operate only with absolute paths inside its worktree and `bash(workdir="<path>")`.
+If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. DSH runs subagents locally and has no cloud subagents, so isolate work with `git worktree`. When the parent session itself needs an isolated checkout, use `enter_worktree` and `exit_worktree` so its subagents inherit that directory. The root session must be in a worktree before it writes or runs live verification. The operator's main checkout is read-only. For parallel subagents, create one `git worktree` per writer and instruct each subagent to operate only with absolute paths inside its worktree and `bash(workdir="<path>")`.
 
 Ask for a worktree up front:
 
