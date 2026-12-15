@@ -62,8 +62,9 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function withActiveProfile(draft, name) {
-      return { ...draft, activeProfile: name }
+    /** The draft after a profile switch: the loaded config with the chosen profile active. */
+    function withSwitchedProfile(draft, base, name) {
+      return { ...clone(base), activeProfile: name }
     }
 
     function withNewProfile(draft, name) {
@@ -194,9 +195,11 @@ window.__ModuleLoader__.load({
     function collectIssues(draft, catalog) {
       const byProfile = new Map()
       let hasBlankName = false
-      if (draft === null || draft === undefined) return { byProfile, hasBlankName }
+      const reservedNames = []
+      if (draft === null || draft === undefined) return { byProfile, hasBlankName, reservedNames }
       for (const [name, profile] of Object.entries(draft.profiles ?? {})) {
         if (typeof name !== 'string' || name.trim() === '') hasBlankName = true
+        if (RESERVED_PROFILE_NAMES.has(name)) reservedNames.push(name)
         if (!isRouteObject(profile)) continue
         const routes = profile.routes ?? {}
         const rows = []
@@ -220,13 +223,25 @@ window.__ModuleLoader__.load({
         }
         if (rows.length > 0) byProfile.set(name, rows)
       }
-      return { byProfile, hasBlankName }
+      return { byProfile, hasBlankName, reservedNames }
     }
 
-    /** Save is blocked while a load or save runs, without a pending change or migration, or while any row or name is invalid. */
-    function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName }) {
+    /** Name every non-active profile that holds invalid routes, or null when none do. */
+    function describeHiddenIssues(issues, activeProfile) {
+      const parts = []
+      for (const [name, rows] of issues.byProfile) {
+        if (name === activeProfile) continue
+        const roles = rows.map(row => row.seat > 0 ? `${row.role}, seat ${row.seat + 1}` : row.role)
+        parts.push(`${name} (${roles.join(', ')})`)
+      }
+      return parts.length > 0 ? `${parts.join('; ')}.` : null
+    }
+
+    /** Save is blocked while a load or save runs, without a pending change or migration, or while any row or name is invalid, or a profile name is reserved. */
+    function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName, reservedNames }) {
       return loading || saving || (!dirty && !migration)
         || activeIssues.length > 0 || hiddenIssues || blankName
+        || reservedNames?.length > 0
     }
 
     async function readResponse(response) {
@@ -308,6 +323,8 @@ window.__ModuleLoader__.load({
       nameBlank: 'Enter a profile name.',
       nameDuplicate: 'That name is already used.',
       nameReserved: 'That name is reserved.',
+      nameReservedNotice: 'Rename or delete the reserved profile:',
+      nameBlankNotice: 'A profile has a blank name. Rename it.',
       needProfile: 'Select a profile first.',
       activeProfile: 'Active',
       noActiveProfile: 'No profile is active',
@@ -328,7 +345,7 @@ window.__ModuleLoader__.load({
       invalidEffortValue: 'This effort must be a non-empty string.',
       invalidShape: 'This role must hold one route.',
       seatLimit: 'This panel holds too many seats.',
-      hiddenInvalid: 'Another profile holds an invalid route.',
+      hiddenInvalid: 'Another profile holds an invalid route:',
       filePathLabel: 'File',
       unsaved: 'Unsaved changes',
       applyHint: 'Saved changes apply on the next pstack skill load.',
@@ -365,6 +382,8 @@ window.__ModuleLoader__.load({
       nameBlank: '请输入预设名称。',
       nameDuplicate: '该名称已被使用。',
       nameReserved: '该名称是保留名称。',
+      nameReservedNotice: '重命名或删除保留名称的预设：',
+      nameBlankNotice: '有一个预设名称为空，请重命名。',
       needProfile: '请先选择一个预设。',
       activeProfile: '生效中',
       noActiveProfile: '没有生效的预设',
@@ -385,7 +404,7 @@ window.__ModuleLoader__.load({
       invalidEffortValue: '该推理力度必须是非空字符串。',
       invalidShape: '该角色只能持有一个路由。',
       seatLimit: '该角色的席位过多。',
-      hiddenInvalid: '另一个预设包含无效路由。',
+      hiddenInvalid: '另一个预设包含无效路由：',
       filePathLabel: '文件',
       unsaved: '有未保存的更改',
       applyHint: '保存的更改在下次加载 pstack 技能时生效。',
@@ -409,6 +428,7 @@ window.__ModuleLoader__.load({
 .pstack-models-projectLabel{display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);}
 .pstack-models-projectLabel .pstack-models-select{width:auto;max-width:240px;}
 .pstack-models-noProjects{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-editors{margin:0;padding:0;border:0;min-width:0;}
 .pstack-models-section{padding:12px 0;border-top:0.5px solid var(--dsw-alias-border-l2);}
 .pstack-models-sectionLabel{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);}
 .pstack-models-tag{display:inline-flex;align-items:center;padding:1px 6px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-sm);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
@@ -417,6 +437,7 @@ window.__ModuleLoader__.load({
 .pstack-models-profile{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:5px 10px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;}
 .pstack-models-profileActive{background:var(--dsw-alias-bg-layer-4);font-weight:500;}
 .pstack-models-profile:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;}
+.pstack-models-profile:disabled{opacity:0.4;cursor:default;}
 .pstack-models-profileName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .pstack-models-dot{color:var(--dsw-alias-state-business-primary);}
 .pstack-models-noActive{margin:0 0 8px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
@@ -485,6 +506,7 @@ window.__ModuleLoader__.load({
       const sequence = useRef(0)
       const bootstrapped = useRef(false)
       const loadedQuery = useRef(null)
+      const keepDraft = useRef(false)
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -498,6 +520,7 @@ window.__ModuleLoader__.load({
       const issues = useMemo(() => collectIssues(draft, catalog), [draft, catalog])
       const activeRows = activeProfile !== null ? issues.byProfile.get(activeProfile) ?? [] : []
       const hiddenIssues = [...issues.byProfile.keys()].some(name => name !== activeProfile)
+      const hiddenDescription = describeHiddenIssues(issues, activeProfile)
       const saving = saveState !== null && saveState.kind === 'saving'
       const saveDisabled = saveBlocked({
         loading,
@@ -507,6 +530,7 @@ window.__ModuleLoader__.load({
         activeIssues: activeRows,
         hiddenIssues,
         blankName: issues.hasBlankName,
+        reservedNames: issues.reservedNames,
       })
 
       const refresh = useCallback(async () => {
@@ -519,9 +543,13 @@ window.__ModuleLoader__.load({
           if (id !== sequence.current) return
           setData(body)
           loadedQuery.current = { scope, project }
-          setDraft(clone(body.config ?? EMPTY_CONFIG))
-          setNameDraft(nextProfileName(body.config?.profiles ?? {}))
-          setNameIssue(null)
+          const keep = keepDraft.current
+          keepDraft.current = false
+          if (!keep) {
+            setDraft(clone(body.config ?? EMPTY_CONFIG))
+            setNameDraft(nextProfileName(body.config?.profiles ?? {}))
+            setNameIssue(null)
+          }
           setSaveState(null)
           if (!bootstrapped.current) {
             bootstrapped.current = true
@@ -532,6 +560,7 @@ window.__ModuleLoader__.load({
           }
         } catch (error) {
           if (id !== sequence.current) return
+          keepDraft.current = false
           setLoadError(error)
           if (loadedQuery.current !== null) {
             const previous = loadedQuery.current
@@ -568,7 +597,9 @@ window.__ModuleLoader__.load({
 
       function onProjectChange(next) {
         if (next === project || saving) return
-        if (!confirmDiscard()) {
+        if (scope === 'user') {
+          keepDraft.current = true
+        } else if (!confirmDiscard()) {
           setSelectReset(count => count + 1)
           return
         }
@@ -578,7 +609,8 @@ window.__ModuleLoader__.load({
 
       function onSelectProfile(name) {
         if (name === activeProfile) return
-        setDraft(withActiveProfile(draft, name))
+        if (!confirmDiscard()) return
+        setDraft(withSwitchedProfile(draft, base, name))
       }
 
       function onNameDraft(value) {
@@ -708,15 +740,24 @@ window.__ModuleLoader__.load({
         h(ScopeBar, { t, scope, project, projects: data.projects ?? [], selectReset, saving, onScopeChange, onProjectChange }),
         loading || loadError !== null ? h(StatusLine, { t, loading, loadError }) : null,
         h(Notices, { t, data }),
-        h(ProfileSection, {
-          t, draft, activeProfile, shadowed: data.shadowedBy, nameDraft, nameIssue,
-          onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft,
-        }),
-        h(RolesTable, {
-          t, catalog, routes: activeRoutes, active: activeProfile, rows: activeRows,
-          onProvider, onModel, onEffort, onAddSeat, onRemoveSeat,
-        }),
-        hiddenIssues ? h('p', { className: 'pstack-models-notice' }, t('hiddenInvalid')) : null,
+        h('fieldset', { className: 'pstack-models-editors', disabled: saving },
+          h(ProfileSection, {
+            t, draft, activeProfile, shadowed: data.shadowedBy, nameDraft, nameIssue, saving,
+            onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft,
+          }),
+          h(RolesTable, {
+            t, catalog, routes: activeRoutes, active: activeProfile, rows: activeRows, saving,
+            onProvider, onModel, onEffort, onAddSeat, onRemoveSeat,
+          })),
+        hiddenDescription !== null
+          ? h('p', { className: 'pstack-models-notice' }, `${t('hiddenInvalid')} ${hiddenDescription}`)
+          : null,
+        issues.hasBlankName
+          ? h('p', { className: 'pstack-models-notice pstack-models-noticeError' }, t('nameBlankNotice'))
+          : null,
+        issues.reservedNames.length > 0
+          ? h('p', { className: 'pstack-models-notice pstack-models-noticeError' }, `${t('nameReservedNotice')} ${issues.reservedNames.join(', ')}`)
+          : null,
         h(FooterBar, { t, path: data.path, dirty, loading, saving, saveState, saveBlocked: saveDisabled, onSave, onReload }),
         h('p', { className: 'pstack-models-applyHint' }, t('applyHint')))
     }
@@ -739,7 +780,8 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'pstack-models-scopeButton',
             'aria-pressed': scope === 'project',
-            disabled: saving,
+            disabled: saving || projects.length === 0,
+            title: projects.length === 0 ? t('noProjects') : undefined,
             onClick: () => onScopeChange('project'),
           }, t('scopeProject')),
           h('button', {
@@ -781,7 +823,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'pstack-models-notices' }, items)
     }
 
-    function ProfileSection({ t, draft, activeProfile, shadowed, nameDraft, nameIssue, onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft }) {
+    function ProfileSection({ t, draft, activeProfile, shadowed, nameDraft, nameIssue, saving, onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft }) {
       const entries = Object.entries(draft?.profiles ?? {})
       const noTarget = activeProfile === null
       const targetHint = noTarget ? t('needProfile') : undefined
@@ -796,6 +838,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: name === activeProfile ? 'pstack-models-profile pstack-models-profileActive' : 'pstack-models-profile',
             'aria-pressed': name === activeProfile,
+            disabled: saving,
             onClick: () => onSelectProfile(name),
           },
             name === activeProfile
@@ -809,18 +852,19 @@ window.__ModuleLoader__.load({
             value: nameDraft,
             placeholder: t('namePlaceholder'),
             'aria-label': t('namePlaceholder'),
+            disabled: saving,
             onChange: event => onNameDraft(event.target.value),
           }),
-          h('button', { type: 'button', className: 'pstack-models-button', onClick: onNew }, t('newProfile')),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget, title: targetHint, onClick: onDuplicate }, t('duplicateProfile')),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget, title: targetHint, onClick: onRename }, t('renameProfile')),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget, title: targetHint, onClick: onDelete }, t('deleteProfile'))),
+          h('button', { type: 'button', className: 'pstack-models-button', disabled: saving, onClick: onNew }, t('newProfile')),
+          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget || saving, title: targetHint, onClick: onDuplicate }, t('duplicateProfile')),
+          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget || saving, title: targetHint, onClick: onRename }, t('renameProfile')),
+          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget || saving, title: targetHint, onClick: onDelete }, t('deleteProfile'))),
         nameIssue !== null
           ? h('p', { className: 'pstack-models-nameIssue', role: 'alert' }, t(nameIssue))
           : null)
     }
 
-    function RolesTable({ t, catalog, routes, active, rows, onProvider, onModel, onEffort, onAddSeat, onRemoveSeat }) {
+    function RolesTable({ t, catalog, routes, active, rows, saving, onProvider, onModel, onEffort, onAddSeat, onRemoveSeat }) {
       const issueByKey = new Map(rows.map(row => [`${row.role}\u0000${row.seat}`, row.codes]))
       const body = []
       if (active !== null) {
@@ -837,6 +881,7 @@ window.__ModuleLoader__.load({
               addSeat: row.seatIndex === 0 && PANEL_ROLES.has(role),
               addSeatDisabled: seatCount >= limit,
               removable: row.removable,
+              saving,
               codes: issueByKey.get(`${role}\u0000${row.seatIndex}`) ?? [],
               onProvider, onModel, onEffort, onAddSeat, onRemoveSeat,
             }))
@@ -855,7 +900,7 @@ window.__ModuleLoader__.load({
           body))
     }
 
-    function RoleRow({ t, catalog, role, row, first, addSeat, addSeatDisabled, removable, codes, onProvider, onModel, onEffort, onAddSeat, onRemoveSeat }) {
+    function RoleRow({ t, catalog, role, row, first, addSeat, addSeatDisabled, removable, saving, codes, onProvider, onModel, onEffort, onAddSeat, onRemoveSeat }) {
       const label = first ? role : `${t('seatLabel')} ${row.seatIndex + 1}`
       const route = isRouteObject(row.value) ? row.value : null
       const providerId = route !== null
@@ -902,6 +947,7 @@ window.__ModuleLoader__.load({
           h('select', {
             className: 'pstack-models-select',
             value: providerId,
+            disabled: saving,
             'aria-label': `${label}: ${t('providerColumn')}`,
             onChange: event => onProvider(role, row, event.target.value),
           }, providerOptions)),
@@ -909,7 +955,7 @@ window.__ModuleLoader__.load({
           h('select', {
             className: 'pstack-models-select',
             value: modelId,
-            disabled: !providerChosen,
+            disabled: !providerChosen || saving,
             'aria-label': `${label}: ${t('modelColumn')}`,
             onChange: event => onModel(role, row, event.target.value),
           }, modelOptions)),
@@ -917,7 +963,7 @@ window.__ModuleLoader__.load({
           h('select', {
             className: 'pstack-models-select',
             value: effortId,
-            disabled: !modelChosen,
+            disabled: !modelChosen || saving,
             'aria-label': `${label}: ${t('effortColumn')}`,
             onChange: event => onEffort(role, row, event.target.value),
           }, effortOptions)),
@@ -926,7 +972,7 @@ window.__ModuleLoader__.load({
             ? h('button', {
                 type: 'button',
                 className: 'pstack-models-button pstack-models-buttonSmall',
-                disabled: addSeatDisabled,
+                disabled: addSeatDisabled || saving,
                 title: addSeatDisabled ? t('seatLimitTitle') : undefined,
                 onClick: () => onAddSeat(role),
               }, t('addSeat'))
@@ -935,6 +981,7 @@ window.__ModuleLoader__.load({
             ? h('button', {
                 type: 'button',
                 className: 'pstack-models-button pstack-models-buttonSmall',
+                disabled: saving,
                 onClick: () => onRemoveSeat(role, row),
               }, t('removeSeat'))
             : null),
@@ -1000,7 +1047,7 @@ window.__ModuleLoader__.load({
         clone,
         nextProfileName,
         profileNameIssue,
-        withActiveProfile,
+        withSwitchedProfile,
         withNewProfile,
         withDuplicatedProfile,
         withRenamedProfile,
@@ -1014,6 +1061,7 @@ window.__ModuleLoader__.load({
         catalogModels,
         routeIssues,
         collectIssues,
+        describeHiddenIssues,
         saveBlocked,
       },
     }
