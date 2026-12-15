@@ -50,7 +50,7 @@ Build the working table for the profile you are editing. If the same route is th
 | `hillclimb` | the hillclimb playbook | one route, code effort |
 | `judgment and prose` | prose, review judgment, final synthesis | one route, code effort |
 | `arena runners` | Arena and Eval candidates | up to three routes, one per seat |
-| `arena cross-judge pool` | Arena's cross-judge | up to three routes, ordered by preference |
+| `arena cross-judge pool` | Arena's cross-judge | up to two routes, ordered by preference |
 | `swarm workers` | Swarm workers and every verification lane | one route, one step below code |
 | `interrogate reviewers` | Interrogate's three adversarial reviewers | up to three routes, one per seat |
 | `how explorer` | the how skill's single explorer | one route, exploration effort |

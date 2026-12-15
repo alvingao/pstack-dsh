@@ -137,7 +137,7 @@ async function serveModelsApi(req, res, deps) {
     const result = await handleModelsApi({ method: req.method, url: req.url, body }, deps)
     sendJson(res, result.status, result.body)
   } catch (error) {
-    sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+    sendJson(res, 500, { error: { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) } })
   }
 }
 
