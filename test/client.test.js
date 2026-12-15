@@ -54,7 +54,7 @@ function loadClient() {
   assert.equal(definition.id, '@tanyun/pstack-dsh')
   assert.equal(typeof definition.factory, 'function')
   const module = definition.factory(require)
-  assert.deepEqual(Array.from(module.inject), ['slots'])
+  assert.deepEqual(Array.from(module.inject), ['slots', 'locale'], 'locale is a hard dependency: cordis refuses an undeclared service')
   assert.equal(typeof module.apply, 'function')
   return { definition, module, requires, React }
 }

@@ -970,7 +970,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register('pstack.models', { en, zh }))
         ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
