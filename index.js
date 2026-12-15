@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { discoverSkills, parseFrontmatter } from './lib/skills.js'
 import { MODELS_API_PATH, handleModelsApi } from './lib/models-api.js'
-import { authorizedCatalog, readConfig, writeConfig } from './lib/models.js'
+import { authorizedCatalog, optionalService, readConfig, writeConfig } from './lib/models.js'
 import { renderRoutes, routesFile, workspaceRoutesFile } from './lib/routes.js'
 import { installMode } from './lib/mode.js'
 import { installWorktreeGuard } from './lib/worktree-guard.js'
@@ -69,26 +69,16 @@ function createProvider(root) {
   return { provider, warnings }
 }
 
-/** Read one optional service without letting a missing service throw. */
-function service(ctx, name) {
-  try {
-    return ctx?.get?.(name)
-  } catch {
-    return undefined
-  }
-}
-
 /** List the workspace registry as `{ path, title }` rows. */
-async function listWorkspaces(ctx) {
-  const registry = service(ctx, 'workspaceRegistry')
+function listWorkspaces(ctx) {
+  const registry = optionalService(ctx, 'workspaceRegistry')
   if (typeof registry?.list !== 'function') return []
   try {
-    const workspaces = await registry.list()
+    const workspaces = registry.list()
     if (!Array.isArray(workspaces)) return []
-    return workspaces.map(workspace => ({
-      path: typeof workspace?.path === 'string' ? workspace.path : '',
-      title: typeof workspace?.title === 'string' ? workspace.title : '',
-    }))
+    return workspaces
+      .filter(workspace => typeof workspace?.path === 'string' && workspace.path !== '')
+      .map(workspace => ({ path: workspace.path, title: typeof workspace.title === 'string' ? workspace.title : workspace.path }))
   } catch {
     return []
   }
@@ -126,30 +116,17 @@ function readBodyText(req) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
-    let settled = false
-    const finish = settle => {
-      if (settled) return
-      settled = true
-      req.off?.('data', onData)
-      req.off?.('end', onEnd)
-      req.off?.('error', onError)
-      settle()
-    }
-    const onData = chunk => {
-      if (settled) return
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-      size += buffer.length
+    req.on('data', chunk => {
+      size += chunk.length
       if (size > MAX_MODELS_BODY) {
-        finish(() => reject(new Error(`request body exceeds ${MAX_MODELS_BODY} bytes`)))
+        req.destroy()
+        reject(new Error(`request body exceeds ${MAX_MODELS_BODY} bytes`))
         return
       }
-      chunks.push(buffer)
-    }
-    const onEnd = () => finish(() => resolve(Buffer.concat(chunks).toString('utf8')))
-    const onError = error => finish(() => reject(error))
-    req.on('data', onData)
-    req.on('end', onEnd)
-    req.on('error', onError)
+      chunks.push(chunk)
+    })
+    req.on('end', () => { resolve(Buffer.concat(chunks).toString('utf8')) })
+    req.on('error', reject)
   })
 }
 

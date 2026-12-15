@@ -82,6 +82,8 @@ test('a missing or unknown active profile leaves no active routes', () => {
   assert.equal(activeRoutes(missing), undefined)
   const unknown = parseConfig('{"version":2,"activeProfile":"nope","profiles":{"small":{"routes":{}}}}')
   assert.equal(activeRoutes(unknown), undefined)
+  const routesLess = parseConfig('{"version":2,"activeProfile":"small","profiles":{"small":{}}}')
+  assert.deepEqual(activeRoutes(routesLess), {})
 })
 
 test('malformed files report an error and no config', t => {
@@ -226,7 +228,7 @@ test('validateConfig rejects a panel over the cap', () => {
     version: 2,
     activeProfile: 'default',
     profiles: {
-      default: { routes: { 'arena runners': [ROUTE, ROUTE, ROUTE, ROUTE], 'arena cross-judge pool': [ROUTE, ROUTE, ROUTE] } },
+      default: { routes: { 'arena runners': [ROUTE, ROUTE, ROUTE, ROUTE], 'arena cross-judge pool': [ROUTE, ROUTE, ROUTE, ROUTE] } },
     },
   }
   const errors = validateConfig(over, catalog)
@@ -292,7 +294,23 @@ test('validateConfig ignores unknown role keys and skips catalog checks without 
   }
   assert.deepEqual(validateConfig(config), [])
   const noActiveProfile = { version: 2, profiles: { default: { routes: { 'bug-fix': 42 } } } }
-  assert.deepEqual(validateConfig(noActiveProfile, catalogFixture().routes), [])
+  assert.equal(validateConfig(noActiveProfile, catalogFixture().routes)[0].role, 'bug-fix')
+})
+
+test('validateConfig checks every profile and rejects a blank profile name', () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': ROUTE } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'retired' } } },
+      '': { routes: {} },
+    },
+  }
+  const errors = validateConfig(config, catalogFixture().routes)
+  assert.deepEqual(errors.map(error => [error.profile, error.role]), [['cheap', 'bug-fix'], ['', undefined]])
+  assert.match(errors[0].message, /not authorized/)
+  assert.match(errors[1].message, /blank/)
 })
 
 test('authorizedCatalog reads the model-selection allowlist', async () => {
