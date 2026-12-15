@@ -17,7 +17,7 @@ pstack is poteto's engineering methodology for coding agents. This plugin ports 
 The plugin prepends a DeepSeek Harness header and the current role routes to every loaded skill. That header maps Cursor tools, subagent fields, paths, and model slugs to DSH. The long form is in `docs/harness/dsh.md`.
 
 - Subagents use `subagent`; there are no `subagent_type`, `readonly`, `run_in_background`, or `environment` fields.
-- Isolation uses `git worktree` instead of Cursor cloud agents.
+- Isolation uses `git worktree` instead of Cursor cloud agents. `skills/poteto-mode/scripts/worktree-claim.sh` reserves a worktree name for one session before `enter_worktree`, which enters an existing worktree by name.
 - Model roles use exact `provider`/`model`/`reasoning_effort` routes; `inherit-parent` omits them.
 - Bugbot is replaced pre-PR for non-trivial PRs by `skills/poteto-mode/playbooks/opening-a-pr.md`'s flat root-led adversarial review-fix loop, `/deslop` ships as a bundled DSH skill, and `/loop` maps to `create_goal` and `schedule_create`. Remaining Cursor-only features (such as Automations) are skipped with one line: `Skipped on DSH: <step>. <reason>.`
 

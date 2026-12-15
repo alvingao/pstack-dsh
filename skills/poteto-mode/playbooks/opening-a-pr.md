@@ -4,7 +4,7 @@ Invoked at the end of every other playbook.
 
 #### Worktree, commits, and separated cleanup
 
-Work from a git worktree off trunk (or use `enter_worktree` from the root session), and keep unrelated work out of it. Rebase into small, landable commits.
+Work from a git worktree off trunk and keep unrelated work out of it. From the root session, run `bash <pstack-root>/skills/poteto-mode/scripts/worktree-claim.sh <name>`, then `enter_worktree <name>` only after it prints `claimed` or `resume`. Rebase into small, landable commits.
 
 Separate the three cleanup passes before review and push:
 

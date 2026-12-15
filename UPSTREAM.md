@@ -18,6 +18,7 @@ These never come from upstream and can be edited freely:
 - `README.md`, `README.zh.md`, `NOTICE.md`, `UPSTREAM.md`
 - `docs/harness/dsh.md`, `docs/DETAIL.md`, `docs/DETAIL.zh.md`
 - `skills/deslop/`
+- `skills/poteto-mode/scripts/worktree-claim.sh`
 - `.github/`
 
 ## Hand-adapted upstream files
