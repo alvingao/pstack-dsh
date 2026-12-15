@@ -53,7 +53,7 @@ Start independent delegations together in one assistant message. Do not poll for
 
 DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent). Nested subagent calls fail. Multi-layer playbooks such as `skills/poteto-mode/playbooks/autopilot-full.md` use flat root-led orchestration. The root lead spawns workers, reviewers, and fixers directly, sequentially or in parallel.
 
-The root session's own working directory is its write boundary. Enter a worktree before the root writes or runs live verification, with `enter_worktree` from the optional DSH worktree bundle, or with `git worktree add <path> <ref>` under the session workspace when the profile has no such tool. Do not change the operator's main checkout.
+The root session's own working directory is its write boundary. Enter a worktree before the root writes or runs live verification, with `enter_worktree` from the optional DSH worktree bundle, or with `git worktree add -b <branch> <path> <trunk-ref>` under the session workspace when the profile has no such tool. Do not change the operator's main checkout.
 
 ## Models and role routes
 

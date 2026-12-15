@@ -4,7 +4,7 @@ Invoked at the end of every other playbook.
 
 #### Worktree, commits, and separated cleanup
 
-Work from a git worktree off trunk, and keep unrelated work out of it. Enter the root session's worktree with `enter_worktree` before the root writes or runs live verification. `enter_worktree` comes from the optional DSH worktree bundle. When the profile has no such tool, create the root worktree with `git worktree add <path> <ref>` under the session workspace (DSH's pool `.agents/worktrees/<name>`). Work only with absolute paths inside it and `bash(workdir="<path>")`, and report that the write boundary did not move. A worker worktree under the main checkout does not satisfy this rule. The operator's main checkout is read-only for every pstack session. Rebase into small, landable commits.
+Work from a git worktree off trunk, and keep unrelated work out of it. Enter the root session's worktree with `enter_worktree` before the root writes or runs live verification. `enter_worktree` comes from the optional DSH worktree bundle. When the profile has no such tool, create the root worktree on a new branch with `git worktree add -b <branch> <path> <trunk-ref>` under the session workspace (DSH's pool `.agents/worktrees/<name>`). Work only with absolute paths inside it and `bash(workdir="<path>")`, and report that the write boundary did not move. A worker worktree under the main checkout does not satisfy this rule. The operator's main checkout is read-only for every pstack session. Rebase into small, landable commits.
 
 Separate the three cleanup passes before review and push:
 
