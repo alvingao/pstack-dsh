@@ -188,6 +188,7 @@ test('validateConfig rejects an unauthorized route', () => {
   const catalog = [{ provider: 'p', model: 'other', efforts: ['high'] }]
   const errors = validateConfig(config, catalog)
   assert.equal(errors.length, 1)
+  assert.equal(errors[0].profile, 'default')
   assert.equal(errors[0].role, 'bug-fix')
   assert.match(errors[0].message, /not authorized/)
   assert.deepEqual(validateConfig(config, [{ provider: 'p', model: 'm', efforts: ['high'] }]), [])
@@ -201,6 +202,7 @@ test('validateConfig rejects a bad effort', () => {
   }
   const errors = validateConfig(config, catalogFixture().routes)
   assert.equal(errors.length, 1)
+  assert.equal(errors[0].profile, 'default')
   assert.equal(errors[0].role, 'bug-fix')
   assert.match(errors[0].message, /effort "nope"/)
 })
@@ -213,6 +215,7 @@ test('validateConfig rejects an array on a single role', () => {
   }
   const errors = validateConfig(config, catalogFixture().routes)
   assert.equal(errors.length, 1)
+  assert.equal(errors[0].profile, 'default')
   assert.equal(errors[0].role, 'bug-fix')
   assert.match(errors[0].message, /one route, not an array/)
 })
@@ -228,8 +231,10 @@ test('validateConfig rejects a panel over the cap', () => {
   }
   const errors = validateConfig(over, catalog)
   assert.equal(errors.length, 2)
+  assert.equal(errors[0].profile, 'default')
   assert.equal(errors[0].role, 'arena runners')
   assert.match(errors[0].message, new RegExp(`at most ${SEAT_LIMITS['arena runners']} routes`))
+  assert.equal(errors[1].profile, 'default')
   assert.equal(errors[1].role, 'arena cross-judge pool')
   assert.match(errors[1].message, new RegExp(`at most ${SEAT_LIMITS['arena cross-judge pool']} routes`))
 
@@ -249,6 +254,7 @@ test('validateConfig reports the offending panel seat', () => {
   }
   const errors = validateConfig(config, catalogFixture().routes)
   assert.equal(errors.length, 1)
+  assert.equal(errors[0].profile, 'default')
   assert.equal(errors[0].role, 'interrogate reviewers')
   assert.equal(errors[0].seat, 2)
   assert.match(errors[0].message, /effort "nope"/)
@@ -259,9 +265,17 @@ test('validateConfig accepts inherit-parent and panel roles listed in the cap ta
   const config = {
     version: 2,
     activeProfile: 'default',
-    profiles: { default: { routes: { 'bug-fix': INHERIT_PARENT, 'arena runners': ROUTE, 'arena cross-judge pool': [ROUTE] } } },
+    profiles: {
+      default: { routes: { 'bug-fix': INHERIT_PARENT, 'arena runners': ROUTE, 'arena cross-judge pool': [ROUTE] } },
+    },
   }
   assert.deepEqual(validateConfig(config, catalogFixture().routes), [])
+  const inheritedSeats = {
+    version: 2,
+    activeProfile: 'default',
+    profiles: { default: { routes: { 'interrogate reviewers': [INHERIT_PARENT, ROUTE, INHERIT_PARENT] } } },
+  }
+  assert.deepEqual(validateConfig(inheritedSeats, catalogFixture().routes), [])
   const emptyPanel = {
     version: 2,
     activeProfile: 'default',
@@ -506,9 +520,9 @@ test('PUT rejects a semantic failure with INVALID_CONFIG errors', async t => {
   clean(t, project, home)
   const config = {
     version: 2,
-    activeProfile: 'default',
+    activeProfile: 'large',
     profiles: {
-      default: { routes: { 'bug-fix': { provider: 'x', model: 'y' } } },
+      large: { routes: { 'bug-fix': { provider: 'x', model: 'y' } } },
     },
   }
   const { status, body } = await handleModelsApi(
@@ -517,6 +531,7 @@ test('PUT rejects a semantic failure with INVALID_CONFIG errors', async t => {
   )
   assert.equal(status, 400)
   assert.equal(body.error.code, 'INVALID_CONFIG')
+  assert.equal(body.error.errors[0].profile, 'large')
   assert.equal(body.error.errors[0].role, 'bug-fix')
   assert.match(body.error.errors[0].message, /not authorized/)
   assert.ok(!existsSync(join(project, '.dsh', 'pstack-models.json')), 'nothing was written')
