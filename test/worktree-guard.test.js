@@ -536,3 +536,36 @@ test('counts the caller and its own subagent lineage as one owner', t => {
   const denial = worktreeEntryDenial(enterCall(agents.get('other'), 'shared', 'call-o'), services)
   assert.match(denial, /being entered by live session worker/)
 })
+
+test('allows siblings to share a reservation while their lead is no longer listed', t => {
+  const { main } = repoWithWorktrees(t, [])
+  const { agents, services } = setup([
+    { id: 'w1', cwd: main, header: { origin: 'subagent', parentSession: 'lead' } },
+    { id: 'w2', cwd: main, header: { origin: 'subagent', parentSession: 'lead' } },
+    { id: 'other', cwd: main },
+  ])
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('w1'), 'shared', 'call-1'), services), undefined)
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('w2'), 'shared', 'call-2'), services), undefined)
+  assert.match(worktreeEntryDenial(enterCall(agents.get('other'), 'shared', 'call-3'), services), /being entered by live session w1/)
+})
+
+test('denies an enter when the caller directory is not a Git checkout', t => {
+  const plain = tempDir(t, 'pstack-worktree-guard-plain-')
+  const { caller, services } = setup([{ id: 'caller', cwd: plain }])
+  const denial = worktreeEntryDenial(enterWorktree(caller, 'one'), services)
+  assert.match(denial, /"one"/)
+  assert.match(denial, /cannot be resolved/)
+})
+
+test('treats a ~user name as a literal pool path, not a home directory', t => {
+  const { main } = repoWithWorktrees(t, [])
+  const tildeUser = join(main, '.agents', 'worktrees', '~gaolei')
+  git(main, 'worktree', 'add', tildeUser, '-b', 'tilde-user')
+  const { caller, services } = setup([
+    { id: 'caller', cwd: main },
+    { id: 'holder', cwd: tildeUser },
+  ])
+  const denial = worktreeEntryDenial(enterWorktree(caller, '~gaolei'), services)
+  assert.match(denial, /"~gaolei"/)
+  assert.match(denial, /holder/)
+})
