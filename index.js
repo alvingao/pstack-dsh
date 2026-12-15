@@ -5,13 +5,18 @@
  * and the per-session `/pstack-mode` toggle. Every loaded skill carries the DSH
  * harness mapping and the current role routes, so a skill invoked with `/name`
  * or through DSH's `skill` tool works without the reader having to remember
- * Cursor's vocabulary.
+ * Cursor's vocabulary. When a web server is present, it also serves the
+ * `/pstack/api/models` JSON API behind the Plugins → pstack Configure page.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { discoverSkills, parseFrontmatter } from './lib/skills.js'
-import { renderRoutes, routesFile } from './lib/routes.js'
+import { MODELS_API_PATH, handleModelsApi } from './lib/models-api.js'
+import { authorizedCatalog, readConfig, writeConfig } from './lib/models.js'
+import { renderRoutes, routesFile, workspaceRoutesFile } from './lib/routes.js'
 import { installMode } from './lib/mode.js'
 import { installWorktreeGuard } from './lib/worktree-guard.js'
 
@@ -22,6 +27,9 @@ export const name = 'pstack'
 export const inject = ['skills']
 
 const PROVIDER = 'pstack'
+
+/** Largest accepted request body, in bytes. */
+const MAX_MODELS_BODY = 1024 * 1024
 
 function renderHeader(root) {
   return [
@@ -61,8 +69,124 @@ function createProvider(root) {
   return { provider, warnings }
 }
 
+/** Read one optional service without letting a missing service throw. */
+function service(ctx, name) {
+  try {
+    return ctx?.get?.(name)
+  } catch {
+    return undefined
+  }
+}
+
+/** List the workspace registry as `{ path, title }` rows. */
+async function listWorkspaces(ctx) {
+  const registry = service(ctx, 'workspaceRegistry')
+  if (typeof registry?.list !== 'function') return []
+  try {
+    const workspaces = await registry.list()
+    if (!Array.isArray(workspaces)) return []
+    return workspaces.map(workspace => ({
+      path: typeof workspace?.path === 'string' ? workspace.path : '',
+      title: typeof workspace?.title === 'string' ? workspace.title : '',
+    }))
+  } catch {
+    return []
+  }
+}
+
+/** The models API dependencies, resolved from the scoped context. */
+function createModelsDeps(ctx) {
+  return {
+    readConfig,
+    writeConfig,
+    catalog: () => authorizedCatalog(ctx),
+    projects: () => listWorkspaces(ctx),
+    envOverride: () => process.env.PSTACK_DSH_ROUTES || null,
+    projectFile: project => workspaceRoutesFile(project),
+    userFile: () => join(homedir(), '.dsh', 'pstack-models.json'),
+    exists: path => existsSync(path),
+    isDirectory: path => {
+      try {
+        return statSync(path).isDirectory()
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+/** Answer one JSON response. */
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(payload))
+}
+
+/** Read one request body as text, capped at `MAX_MODELS_BODY` bytes. */
+function readBodyText(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    let settled = false
+    const finish = settle => {
+      if (settled) return
+      settled = true
+      req.off?.('data', onData)
+      req.off?.('end', onEnd)
+      req.off?.('error', onError)
+      settle()
+    }
+    const onData = chunk => {
+      if (settled) return
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += buffer.length
+      if (size > MAX_MODELS_BODY) {
+        finish(() => reject(new Error(`request body exceeds ${MAX_MODELS_BODY} bytes`)))
+        return
+      }
+      chunks.push(buffer)
+    }
+    const onEnd = () => finish(() => resolve(Buffer.concat(chunks).toString('utf8')))
+    const onError = error => finish(() => reject(error))
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
+  })
+}
+
+/** Adapt one Node request/response pair to the pure models API handler. */
+async function serveModelsApi(req, res, deps) {
+  try {
+    const body = req.method === 'PUT' ? await readBodyText(req) : undefined
+    const result = await handleModelsApi({ method: req.method, url: req.url, body }, deps)
+    sendJson(res, result.status, result.body)
+  } catch (error) {
+    sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
 /**
- * Mount the pstack skill provider and the sticky mode toggle.
+ * Mount the models settings API on the web server, when one is available.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ */
+function installModelsApi(ctx) {
+  ctx.inject(['webServer'], scoped => {
+    const webServer = scoped?.webServer
+    if (webServer === undefined || typeof webServer.register !== 'function') return undefined
+    const deps = createModelsDeps(scoped)
+    const route = {
+      kind: 'exact',
+      path: MODELS_API_PATH,
+      handler: (req, res) => serveModelsApi(req, res, deps),
+    }
+    const dispose = webServer.register(route)
+    return () => {
+      dispose()
+    }
+  })
+}
+
+/**
+ * Mount the pstack skill provider, the sticky mode toggle, and the models API.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
@@ -75,4 +199,5 @@ export function apply(ctx) {
   ctx.skills.registerProvider(() => provider)
   installMode(ctx, { root, routes: cwd => renderRoutes(routesFile(cwd)) })
   installWorktreeGuard(ctx)
+  installModelsApi(ctx)
 }

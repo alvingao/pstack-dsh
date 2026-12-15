@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
@@ -117,4 +117,139 @@ test('an inactive mode, a rejected step, or an already-loaded skill adds nothing
     next([{ role: 'user', content: [{ type: 'text', text: '<skill_content name="poteto-mode">x</skill_content>' }] }]),
   )
   assert.equal(loaded.messages.length, 1)
+})
+
+function callRoute(route, request) {
+  return new Promise(resolve => {
+    const req = {
+      method: request.method,
+      url: request.url,
+      on(event, listener) {
+        if (event === 'data' && request.body !== undefined) listener(Buffer.from(request.body))
+        if (event === 'end') listener()
+        return this
+      },
+      off() {
+        return this
+      },
+    }
+    const res = {
+      status: undefined,
+      headers: undefined,
+      writeHead(status, headers) {
+        this.status = status
+        this.headers = headers
+      },
+      end(text) {
+        resolve({ status: this.status, headers: this.headers, json: JSON.parse(text) })
+      },
+    }
+    route.handler(req, res)
+  })
+}
+
+function webHarness() {
+  const state = { routes: [], webDisposer: undefined }
+  const webServer = {
+    register(route) {
+      state.routes.push(route)
+      return () => {
+        state.routes = state.routes.filter(entry => entry !== route)
+      }
+    },
+  }
+  apply({
+    skills: { registerProvider() {} },
+    inject(deps, callback) {
+      const scoped = {}
+      if (deps.includes('commands')) scoped.commands = { register() {} }
+      if (deps.includes('webServer')) {
+        scoped.webServer = webServer
+        scoped.get = () => undefined
+      }
+      const result = callback(scoped)
+      if (deps.includes('webServer')) state.webDisposer = result
+      return result
+    },
+    commands: { register() {} },
+    on() {},
+    logger: { warn() {} },
+  })
+  return state
+}
+
+test('apply mounts the models settings API when a web server exists', async t => {
+  const state = webHarness()
+  const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
+  const project = mkdtempSync(join(tmpdir(), 'pstack-api-workspace-'))
+  t.after(() => {
+    rmSync(home, { recursive: true, force: true })
+    rmSync(project, { recursive: true, force: true })
+  })
+  mkdirSync(join(project, '.dsh'))
+  assert.equal(state.routes.length, 1)
+  const route = state.routes[0]
+  assert.equal(route.kind, 'exact')
+  assert.equal(route.path, '/pstack/api/models')
+  assert.equal(typeof state.webDisposer, 'function')
+
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    const read = await callRoute(route, {
+      method: 'GET',
+      url: `/pstack/api/models?scope=project&project=${encodeURIComponent(project)}`,
+    })
+    assert.equal(read.status, 200)
+    assert.equal(read.headers['content-type'], 'application/json')
+    assert.equal(read.headers['cache-control'], 'no-store')
+    assert.equal(read.json.scope, 'project')
+    assert.equal(read.json.path, join(project, '.dsh', 'pstack-models.json'))
+    assert.equal(read.json.exists, false)
+    assert.equal(read.json.selectionEnabled, false)
+    assert.deepEqual(read.json.routes, [])
+
+    const config = {
+      version: 2,
+      activeProfile: 'default',
+      profiles: { default: { routes: { 'swarm workers': 'inherit-parent' } } },
+    }
+    const write = await callRoute(route, {
+      method: 'PUT',
+      url: '/pstack/api/models',
+      body: JSON.stringify({ scope: 'project', project, config }),
+    })
+    assert.equal(write.status, 200)
+    assert.deepEqual(write.json.config, config)
+    assert.ok(existsSync(join(project, '.dsh', 'pstack-models.json')))
+
+    const after = await callRoute(route, {
+      method: 'GET',
+      url: `/pstack/api/models?scope=project&project=${encodeURIComponent(project)}`,
+    })
+    assert.equal(after.json.exists, true)
+    assert.equal(after.json.sourceVersion, 2)
+    assert.deepEqual(after.json.config, config)
+  })
+
+  state.webDisposer()
+  assert.equal(state.routes.length, 0)
+})
+
+test('apply skips the models settings API when no web server exists', () => {
+  const state = { webInjected: false, webResult: undefined }
+  apply({
+    skills: { registerProvider() {} },
+    inject(deps, callback) {
+      if (deps.includes('webServer')) {
+        state.webInjected = true
+        state.webResult = callback({ get: () => undefined })
+        return state.webResult
+      }
+      return callback({ commands: { register() {} } })
+    },
+    commands: { register() {} },
+    on() {},
+    logger: { warn() {} },
+  })
+  assert.equal(state.webInjected, true)
+  assert.equal(state.webResult, undefined)
 })
