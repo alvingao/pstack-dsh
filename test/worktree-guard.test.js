@@ -442,3 +442,97 @@ test('apply wires the guard and the tools/result release together', t => {
   release({ callId: 'call-a' })
   assert.equal(guard(enterCall(agents.get('lead-b'), 'one', 'call-b2')), undefined)
 })
+
+test('reserves a create of an unregistered name until the call settles', t => {
+  const { main } = repoWithWorktrees(t, [])
+  const { agents, services } = setup([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+  ])
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-a'), 'shared', 'call-a'), services), undefined)
+  const denial = worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b'), services)
+  assert.match(denial, /"shared"/)
+  assert.match(denial, /being entered by live session lead-a/)
+  releaseWorktreeReservation({ callId: 'call-a' })
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b2'), services), undefined)
+})
+
+test('refuses a second lead after the create registered the worktree but not the directory', t => {
+  const { main } = repoWithWorktrees(t, [])
+  const { agents, services } = setup([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+  ])
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-a'), 'shared', 'call-a'), services), undefined)
+  git(main, 'worktree', 'add', join(main, '.agents', 'worktrees', 'shared'), '-b', 'shared')
+  const denial = worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b'), services)
+  assert.match(denial, /being entered by live session lead-a/)
+})
+
+test('reserves a from create request for the same target', t => {
+  const { main } = repoWithWorktrees(t, [])
+  const { agents, services } = setup([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+  ])
+  const create = { callId: 'call-a', name: 'enter_worktree', arguments: { name: 'shared', from: 'HEAD' }, agent: agents.get('lead-a') }
+  assert.equal(worktreeEntryDenial(create, services), undefined)
+  const denial = worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b'), services)
+  assert.match(denial, /being entered by live session lead-a/)
+  releaseWorktreeReservation({ callId: 'call-a' })
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b2'), services), undefined)
+})
+
+test('refuses an occupied target after the caller directory was removed', t => {
+  const { main, worktrees } = repoWithWorktrees(t, ['one', 'two'])
+  const gone = join(worktrees.get('two'), 'removed')
+  mkdirSync(gone)
+  rmSync(gone, { recursive: true, force: true })
+  const { caller, services } = setup([
+    { id: 'caller', cwd: gone, header: { cwd: main } },
+    { id: 'holder', cwd: worktrees.get('one') },
+  ])
+  const denial = worktreeEntryDenial(enterWorktree(caller, 'one'), services)
+  assert.match(denial, /"one"/)
+  assert.match(denial, /holder/)
+  assert.equal(worktreeEntryDenial(enterWorktree(caller, 'two'), services), undefined)
+})
+
+test('treats a session with a removed directory as working in its recovered project', t => {
+  const { main, worktrees } = repoWithWorktrees(t, ['one'])
+  const gone = join(worktrees.get('one'), 'removed')
+  mkdirSync(gone)
+  rmSync(gone, { recursive: true, force: true })
+  const { caller, services } = setup([
+    { id: 'caller', cwd: main },
+    { id: 'stale', cwd: gone, header: { cwd: main } },
+  ])
+  assert.equal(worktreeEntryDenial(enterWorktree(caller, 'one'), services), undefined)
+})
+
+test('refuses when another session recovers into the target worktree', t => {
+  const { main, worktrees } = repoWithWorktrees(t, ['one'])
+  const gone = join(worktrees.get('one'), 'removed')
+  mkdirSync(gone)
+  rmSync(gone, { recursive: true, force: true })
+  const { caller, services } = setup([
+    { id: 'caller', cwd: main },
+    { id: 'opened-there', cwd: gone, header: { cwd: worktrees.get('one') } },
+  ])
+  const denial = worktreeEntryDenial(enterWorktree(caller, 'one'), services)
+  assert.match(denial, /opened-there/)
+})
+
+test('counts the caller and its own subagent lineage as one owner', t => {
+  const { main } = repoWithWorktrees(t, [])
+  const { agents, services } = setup([
+    { id: 'lead', cwd: main },
+    { id: 'mid', cwd: main, header: { origin: 'subagent', parentSession: 'lead' } },
+    { id: 'worker', cwd: main, header: { origin: 'subagent', parentSession: 'mid' } },
+    { id: 'other', cwd: main },
+  ])
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('worker'), 'shared', 'call-w'), services), undefined)
+  assert.equal(worktreeEntryDenial(enterCall(agents.get('lead'), 'shared', 'call-l'), services), undefined)
+  const denial = worktreeEntryDenial(enterCall(agents.get('other'), 'shared', 'call-o'), services)
+  assert.match(denial, /being entered by live session worker/)
+})
