@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { ROLE_ORDER, SEAT_LIMITS } from '../lib/models.js'
-import { FakeNode, mountModelsPage, selectByLabel, choose, createSessionStorage } from './helpers/models-page.js'
+import { mountModelsPage, selectByLabel, choose, createSessionStorage } from './helpers/models-page.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
@@ -535,16 +535,6 @@ test('a user-scope project change keeps the draft and asks nothing', async () =>
   page.unmount()
 })
 
-test('claimsKeepDraft lets only the named refresh id keep the draft', () => {
-  const { module } = loadClient()
-  const { claimsKeepDraft } = module.helpers
-  const claimed = claimsKeepDraft(4, 4)
-  assert.deepEqual(plain(claimed), { keep: true, next: null }, 'the matching id claims')
-  assert.deepEqual(plain(claimsKeepDraft(claimed.next, 4)), { keep: false, next: null }, 'the claim clears the flag, so it claims once')
-  assert.deepEqual(plain(claimsKeepDraft(4, 5)), { keep: false, next: 4 }, 'a different id does not claim')
-  assert.deepEqual(plain(claimsKeepDraft(null, 5)), { keep: false, next: null }, 'a cleared flag never claims')
-})
-
 test('reconcileProject moves a vanished project to a live selection', () => {
   const { module } = loadClient()
   const { reconcileProject } = module.helpers
@@ -665,260 +655,6 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject, route
     },
   }
 }
-
-function hostRowDetail(page) {
-  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
-  const back = detail.append(new FakeNode('button'))
-  detail.append(page.container)
-  return { detail, back }
-}
-
-function clickOn(target) {
-  const event = {
-    target,
-    defaultPrevented: false,
-    propagationStopped: false,
-    preventDefault() { this.defaultPrevented = true },
-    stopPropagation() { this.propagationStopped = true },
-  }
-  return event
-}
-
-function keyOn(target, key, modifiers = {}) {
-  return {
-    target,
-    key,
-    altKey: false,
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    ...modifiers,
-    defaultPrevented: false,
-    propagationStopped: false,
-    preventDefault() { this.defaultPrevented = true },
-    stopPropagation() { this.propagationStopped = true },
-  }
-}
-
-/**
- * The host sidebar session row: a `div` with `role="treeitem"`, `tabIndex`
- * 0, `data-row-key="session:<id>"`, spans inside, and an `onClick` that
- * opens the session, which replaces the main slot.
- */
-function sessionRow() {
-  const row = new FakeNode('div', { role: 'treeitem', 'data-row-key': 'session:s1', tabindex: '0' })
-  row.append(new FakeNode('span'))
-  return row
-}
-
-function firstButtonUnder(node) {
-  if (node === null || node === undefined) return undefined
-  if (node.name === 'button') return node
-  for (const child of node.children) {
-    const found = firstButtonUnder(child)
-    if (found !== undefined) return found
-  }
-  return undefined
-}
-
-test('the host back control asks before it unmounts a dirty draft', async () => {
-  const fetch = userFileFetch()
-  let confirmAnswer = false
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
-  await page.settle()
-  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
-  await page.settle()
-  assert.ok(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0], 'the draft is dirty')
-
-  const { back } = hostRowDetail(page)
-  const guard = page.documentListeners.get('click')
-  assert.equal(typeof guard, 'function', 'a dirty draft installs a document click guard')
-
-  const canceled = clickOn(back)
-  guard(canceled)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks before the page leaves')
-  assert.equal(canceled.defaultPrevented, true, 'a cancel stops the click before the host sees it')
-  assert.equal(canceled.propagationStopped, true, 'a cancel stops the click from reaching the host onClick')
-  assert.ok(
-    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
-    'the page and its draft stay after the cancel',
-  )
-
-  confirmAnswer = true
-  const allowed = clickOn(back)
-  page.confirmCalls.length = 0
-  guard(allowed)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks once per leave attempt')
-  assert.equal(allowed.defaultPrevented, false, 'a confirm lets the host navigate')
-  assert.equal(allowed.propagationStopped, false, 'a confirm lets the host navigate')
-  page.unmount()
-  assert.equal(page.documentListeners.has('click'), false, 'unmount removes the guard')
-})
-
-test('the sidebar panel switch asks before it unmounts a dirty draft', async () => {
-  const fetch = userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] })
-  let confirmAnswer = false
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
-  await page.settle()
-  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
-  await page.settle()
-  assert.ok(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0], 'the draft is dirty')
-
-  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
-  detail.append(page.container)
-  const sidebarButton = new FakeNode('div').append(new FakeNode('button'))
-  const guard = page.documentListeners.get('click')
-  assert.equal(typeof guard, 'function', 'the dirty draft installs the guard')
-
-  const canceled = clickOn(sidebarButton)
-  guard(canceled)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the sidebar switch asks before the page unmounts')
-  assert.equal(canceled.defaultPrevented, true, 'a cancel stops the host navigation')
-  assert.equal(canceled.propagationStopped, true, 'a cancel stops the sidebar onClick')
-  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the page and its draft stay after the cancel')
-
-  confirmAnswer = true
-  page.confirmCalls.length = 0
-  const allowed = clickOn(sidebarButton)
-  guard(allowed)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks once per leave attempt')
-  assert.equal(allowed.defaultPrevented, false, 'a confirm lets the host navigate')
-  assert.equal(allowed.propagationStopped, false, 'a confirm lets the host navigate')
-  page.unmount()
-})
-
-test('the leave guard ignores page-internal clicks and clean drafts', async () => {
-  const fetch = userFileFetch()
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
-  await page.settle()
-  assert.equal(page.documentListeners.has('click'), false, 'a clean draft installs no guard')
-
-  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
-  await page.settle()
-  hostRowDetail(page)
-  const guard = page.documentListeners.get('click')
-  assert.equal(typeof guard, 'function', 'the dirty draft installs the guard')
-
-  const own = firstButtonUnder(page.container)
-  const inside = clickOn(own)
-  guard(inside)
-  assert.deepEqual(page.confirmCalls, [], 'a control inside the page never asks the guard')
-  assert.equal(inside.defaultPrevented, false, 'the page keeps its own confirmations')
-
-  const plain = clickOn(new FakeNode('span'))
-  guard(plain)
-  assert.deepEqual(page.confirmCalls, [], 'a click on no control never asks the guard')
-  assert.equal(plain.defaultPrevented, false, 'host content outside the page stays clickable')
-  page.unmount()
-})
-
-test('the sidebar session row asks before it unmounts a dirty draft', async () => {
-  const fetch = userFileFetch()
-  let confirmAnswer = false
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
-  await page.settle()
-  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
-  await page.settle()
-  assert.ok(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0], 'the draft is dirty')
-
-  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
-  detail.append(page.container)
-  const guard = page.documentListeners.get('click')
-  assert.equal(typeof guard, 'function', 'the dirty draft installs the click guard')
-
-  const row = sessionRow()
-  const canceled = clickOn(row.children[0])
-  guard(canceled)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the session row asks before the host opens the session')
-  assert.equal(canceled.defaultPrevented, true, 'a cancel stops the click before the host onOpen runs')
-  assert.equal(canceled.propagationStopped, true, 'a cancel stops the click from reaching the host row')
-  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the page and its draft stay after the cancel')
-
-  confirmAnswer = true
-  page.confirmCalls.length = 0
-  const allowed = clickOn(row.children[0])
-  guard(allowed)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks once per leave attempt')
-  assert.equal(allowed.defaultPrevented, false, 'a confirm lets the host open the session')
-  assert.equal(allowed.propagationStopped, false, 'a confirm lets the host open the session')
-  page.unmount()
-})
-
-test('the sidebar session row asks on Enter and Space before it unmounts a dirty draft', async () => {
-  const fetch = userFileFetch()
-  let confirmAnswer = false
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
-  await page.settle()
-  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
-  await page.settle()
-  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
-  detail.append(page.container)
-  const keydown = page.documentListeners.get('keydown')
-  assert.equal(typeof keydown, 'function', 'the dirty draft installs a keydown guard for the row path')
-
-  const row = sessionRow()
-  const enter = keyOn(row, 'Enter')
-  keydown(enter)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'Enter on the session row asks before the host onOpen runs')
-  assert.equal(enter.defaultPrevented, true, 'a cancel stops the keydown before the host handler runs')
-  assert.equal(enter.propagationStopped, true, 'a cancel stops the keydown from reaching the host row')
-  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the page and its draft stay after the cancel')
-
-  page.confirmCalls.length = 0
-  const space = keyOn(row, ' ')
-  keydown(space)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'Space on the session row asks the same question')
-
-  page.confirmCalls.length = 0
-  const modified = keyOn(row, 'Enter', { metaKey: true })
-  keydown(modified)
-  assert.deepEqual(page.confirmCalls, [], 'the host row ignores Enter with a modifier, so the guard does too')
-  assert.equal(modified.defaultPrevented, false, 'the modified keydown reaches the host untouched')
-
-  page.confirmCalls.length = 0
-  const inside = keyOn(row.children[0], 'Enter')
-  keydown(inside)
-  assert.deepEqual(page.confirmCalls, [], 'the host row handles only keys that reach the row itself')
-  assert.equal(inside.defaultPrevented, false, 'a keydown on a child of the row is not a leave')
-
-  confirmAnswer = true
-  page.confirmCalls.length = 0
-  const allowed = keyOn(row, 'Enter')
-  keydown(allowed)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks once per leave attempt')
-  assert.equal(allowed.defaultPrevented, false, 'a confirm lets the host open the session')
-  assert.equal(allowed.propagationStopped, false, 'a confirm lets the host open the session')
-  page.unmount()
-})
-
-test('the workspace row and the host back control stay clickable through the row guard', async () => {
-  const fetch = userFileFetch()
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
-  await page.settle()
-  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
-  await page.settle()
-  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
-  const back = detail.append(new FakeNode('button'))
-  detail.append(page.container)
-  const clickGuard = page.documentListeners.get('click')
-  const keydown = page.documentListeners.get('keydown')
-
-  const workspace = new FakeNode('div', { role: 'treeitem', 'data-row-key': 'workspace:w1', 'aria-expanded': 'false' })
-  const fold = clickOn(workspace)
-  clickGuard(fold)
-  assert.deepEqual(page.confirmCalls, [], 'a workspace row only folds its group, so it never asks')
-  assert.equal(fold.defaultPrevented, false, 'the workspace row stays clickable')
-
-  const enterOnWorkspace = keyOn(workspace, 'Enter')
-  keydown(enterOnWorkspace)
-  assert.deepEqual(page.confirmCalls, [], 'Enter on a workspace row reaches the host untouched')
-
-  const backClick = clickOn(back)
-  clickGuard(backClick)
-  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the back control still asks before the page leaves')
-  assert.equal(backClick.defaultPrevented, true, 'the back control is still canceled on a decline')
-  page.unmount()
-})
 
 test('a session switch with no host click keeps the dirty draft', async () => {
   const fetch = userFileFetch()
@@ -1336,7 +1072,7 @@ test('a new edit clears the saved status', async () => {
   page.unmount()
 })
 
-test('a failed keep-draft refresh keeps the draft, the selection, and the error', async () => {
+test('a failed refresh keeps the draft, the picked project, and the error', async () => {
   const fetch = userFileFetch({
     projects: [{ path: '/live', title: 'live' }, { path: '/gone', title: 'gone' }],
     failProject: '/gone',

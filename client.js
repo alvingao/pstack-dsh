@@ -305,55 +305,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** A keep-draft flag names one refresh id; only that refresh claims it. */
-    function claimsKeepDraft(flagId, id) {
-      if (flagId === null || flagId === undefined) return { keep: false, next: null }
-      if (flagId !== id) return { keep: false, next: flagId }
-      return { keep: true, next: null }
-    }
-
-    /**
-     * The host control a click would leave this page through, or null. The
-     * host reports no leave event: the row detail's crumb button unmounts
-     * this page, a sidebar panel switch unmounts the whole main slot, and a
-     * sidebar session row opens a session that replaces the main slot. A
-     * control of this page, or a click on no control, is null.
-     */
-    function leavingControl(rootElement, target) {
-      if (rootElement === null || rootElement === undefined) return null
-      if (typeof target?.closest !== 'function' || typeof rootElement.contains !== 'function') return null
-      if (rootElement.contains(target)) return null
-      const control = target.closest('button, [role="tab"]')
-      if (control !== null && control !== undefined) return control
-      return leavingRow(target)
-    }
-
-    /**
-     * The host row that opens a session, or null. The host renders session
-     * rows and search rows as `div role="treeitem"` whose `onClick` opens
-     * the session, so a click on the row or on a span inside it leaves this
-     * page. A workspace row carries `data-row-key="workspace:…"` and only
-     * folds its group, so it stays clickable. Key activation opens a row
-     * only when the row itself holds focus, so key guards must compare the
-     * row with the event target.
-     */
-    function leavingRow(target) {
-      for (let element = target; element !== null && element !== undefined; element = parentOf(element)) {
-        if (attributeOf(element, 'role') !== 'treeitem') continue
-        if (String(attributeOf(element, 'data-row-key') ?? '').startsWith('workspace:')) continue
-        return element
-      }
-      return null
-    }
-
-    function attributeOf(element, name) {
-      return typeof element?.getAttribute === 'function' ? element.getAttribute(name) : null
-    }
-
-    function parentOf(element) {
-      return element?.parentElement ?? element?.parentNode ?? element?.parent ?? null
-    }
-
     /** A project missing from the registry moves the page to a live one, or to user scope. */
     function reconcileProject(project, scope, projects) {
       if (project === null || project === undefined) return undefined
@@ -643,13 +594,6 @@ window.__ModuleLoader__.load({
       const [restored, setRestored] = useState(false)
       const sequence = useRef(0)
       const bootstrapped = useRef(false)
-      const loadedQuery = useRef(null)
-      const keepDraftFor = useRef(null)
-      const pageRoot = useRef(null)
-
-      function keepDraftOnNextRefresh() {
-        keepDraftFor.current = sequence.current + 1
-      }
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -687,8 +631,6 @@ window.__ModuleLoader__.load({
       const refresh = useCallback(async () => {
         const id = sequence.current + 1
         sequence.current = id
-        const { keep, next } = claimsKeepDraft(keepDraftFor.current, id)
-        keepDraftFor.current = next
         setLoading(true)
         setLoadError(null)
         try {
@@ -696,28 +638,24 @@ window.__ModuleLoader__.load({
           if (id !== sequence.current) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
-            if (keep) keepDraftOnNextRefresh()
             setProject(change.project)
             setScope(change.scope)
             return
           }
           setData(body)
-          loadedQuery.current = { scope, project }
-          if (!keep) {
-            const loaded = body.config ?? EMPTY_CONFIG
-            const stored = readStoredDraft(body.path)
-            if (stored !== null && canonical(stored) !== canonical(loaded)) {
-              setDraft(stored)
-              setNameDraft(nextProfileName(stored.profiles ?? {}))
-              setRestored(true)
-            } else {
-              if (stored !== null) removeStoredDraft(body.path)
-              setDraft(clone(loaded))
-              setNameDraft(nextProfileName(loaded.profiles ?? {}))
-              setRestored(false)
-            }
-            setNameIssue(null)
+          const loaded = body.config ?? EMPTY_CONFIG
+          const stored = readStoredDraft(body.path)
+          if (stored !== null && canonical(stored) !== canonical(loaded)) {
+            setDraft(stored)
+            setNameDraft(nextProfileName(stored.profiles ?? {}))
+            setRestored(true)
+          } else {
+            if (stored !== null) removeStoredDraft(body.path)
+            setDraft(clone(loaded))
+            setNameDraft(nextProfileName(loaded.profiles ?? {}))
+            setRestored(false)
           }
+          setNameIssue(null)
           setSaveState(null)
           if (!bootstrapped.current) {
             bootstrapped.current = true
@@ -730,23 +668,10 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (id !== sequence.current) return
           setLoadError(error)
-          if (keep) return
-          if (loadedQuery.current !== null) {
-            const previous = loadedQuery.current
-            setScope(previous.scope)
-            setProject(previous.project)
-          }
         } finally {
           if (id === sequence.current) setLoading(false)
         }
       }, [scope, project, sessionId])
-
-      const lastSessionId = useRef(sessionId)
-      useEffect(() => {
-        if (sessionId === lastSessionId.current) return
-        lastSessionId.current = sessionId
-        if (dirty) keepDraftOnNextRefresh()
-      }, [sessionId])
 
       useEffect(() => { void refresh() }, [refresh])
 
@@ -759,37 +684,6 @@ window.__ModuleLoader__.load({
         window.addEventListener('beforeunload', warn)
         return () => window.removeEventListener('beforeunload', warn)
       }, [dirty])
-
-      // Host navigation unmounts this page without beforeunload: the row
-      // detail's Back control, a sidebar panel switch, and a sidebar session
-      // row. A session row opens on click, or on Enter or Space with no
-      // modifiers through its own keydown handler, with no click event. Stop
-      // each event in the capture phase, before the host's handlers run.
-      useEffect(() => {
-        if (!dirty) return undefined
-        const stop = event => {
-          if (typeof event?.preventDefault === 'function') event.preventDefault()
-          if (typeof event?.stopPropagation === 'function') event.stopPropagation()
-        }
-        const onClick = event => {
-          if (leavingControl(pageRoot.current, event?.target) === null) return
-          if (window.confirm(t('switchConfirm'))) return
-          stop(event)
-        }
-        const onKeydown = event => {
-          if (leavingRow(event?.target) !== event?.target) return
-          if (event?.key !== 'Enter' && event?.key !== ' ') return
-          if (event?.altKey || event?.ctrlKey || event?.metaKey || event?.shiftKey) return
-          if (window.confirm(t('switchConfirm'))) return
-          stop(event)
-        }
-        document.addEventListener('click', onClick, true)
-        document.addEventListener('keydown', onKeydown, true)
-        return () => {
-          document.removeEventListener('click', onClick, true)
-          document.removeEventListener('keydown', onKeydown, true)
-        }
-      }, [dirty, t])
 
       useEffect(() => {
         if (staleSavedStatus(dirty, saveState)) setSaveState(null)
@@ -814,9 +708,7 @@ window.__ModuleLoader__.load({
       // In user scope the project only feeds shadowedBy, so the file and the draft stay.
       function onProjectChange(next) {
         if (next === project || saving) return
-        if (scope === 'user') {
-          keepDraftOnNextRefresh()
-        } else {
+        if (scope !== 'user') {
           if (!confirmDiscard()) {
             setSelectReset(count => count + 1)
             return
@@ -971,7 +863,7 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      return h('div', { className: 'pstack-models-root', ref: pageRoot },
+      return h('div', { className: 'pstack-models-root' },
         h('style', null, CSS),
         h(ScopeBar, { t, scope, project, projects: data.projects ?? [], selectReset, busy, onScopeChange, onProjectChange }),
         loading || loadError !== null ? h(StatusLine, { t, loading, loadError }) : null,
@@ -1303,9 +1195,7 @@ window.__ModuleLoader__.load({
         collectIssues,
         describeHiddenIssues,
         saveBlocked,
-        claimsKeepDraft,
         reconcileProject,
-        leavingControl,
         staleSavedStatus,
       },
     }
