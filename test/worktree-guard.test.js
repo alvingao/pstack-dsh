@@ -341,7 +341,7 @@ test('keeps the reservation when the refused call settles', t => {
   ])
   assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-a'), 'one', 'call-a'), services), undefined)
   worktreeEntryDenial(enterCall(agents.get('lead-b'), 'one', 'call-b'), services)
-  releaseWorktreeReservation({ callId: 'call-b' })
+  releaseWorktreeReservation({ callId: 'call-b', agent: agents.get('lead-b') })
   assert.match(worktreeEntryDenial(enterCall(agents.get('lead-c'), 'one', 'call-c'), services), /being entered by live session lead-a/)
 })
 
@@ -353,7 +353,7 @@ test('releases the reservation when the enter fails before it commits', t => {
   ])
   assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-a'), 'one', 'call-a'), services), undefined)
   assert.match(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'one', 'call-b'), services), /being entered by/)
-  releaseWorktreeReservation({ callId: 'call-a' })
+  releaseWorktreeReservation({ callId: 'call-a', agent: agents.get('lead-a') })
   assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'one', 'call-b2'), services), undefined)
 })
 
@@ -366,7 +366,7 @@ test('releases the reservation when the enter succeeds and occupancy takes over'
   assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-a'), 'one', 'call-a'), services), undefined)
   assert.match(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'one', 'call-b'), services), /being entered by/)
   move('lead-a', worktrees.get('one'))
-  releaseWorktreeReservation({ callId: 'call-a' })
+  releaseWorktreeReservation({ callId: 'call-a', agent: agents.get('lead-a') })
   const denial = worktreeEntryDenial(enterCall(agents.get('lead-b'), 'one', 'call-c'), services)
   assert.match(denial, /occupied by live session lead-a/)
 })
@@ -439,7 +439,7 @@ test('apply wires the guard and the tools/result release together', t => {
   assert.equal(typeof release, 'function')
   assert.equal(guard(enterCall(agents.get('lead-a'), 'one', 'call-a')), undefined)
   assert.match(guard(enterCall(agents.get('lead-b'), 'one', 'call-b')), /being entered by/)
-  release({ callId: 'call-a' })
+  release({ callId: 'call-a', agent: agents.get('lead-a') })
   assert.equal(guard(enterCall(agents.get('lead-b'), 'one', 'call-b2')), undefined)
 })
 
@@ -453,7 +453,7 @@ test('reserves a create of an unregistered name until the call settles', t => {
   const denial = worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b'), services)
   assert.match(denial, /"shared"/)
   assert.match(denial, /being entered by live session lead-a/)
-  releaseWorktreeReservation({ callId: 'call-a' })
+  releaseWorktreeReservation({ callId: 'call-a', agent: agents.get('lead-a') })
   assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b2'), services), undefined)
 })
 
@@ -479,7 +479,7 @@ test('reserves a from create request for the same target', t => {
   assert.equal(worktreeEntryDenial(create, services), undefined)
   const denial = worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b'), services)
   assert.match(denial, /being entered by live session lead-a/)
-  releaseWorktreeReservation({ callId: 'call-a' })
+  releaseWorktreeReservation({ callId: 'call-a', agent: agents.get('lead-a') })
   assert.equal(worktreeEntryDenial(enterCall(agents.get('lead-b'), 'shared', 'call-b2'), services), undefined)
 })
 

@@ -1,10 +1,3 @@
-/**
- * Parity matrix for the worktree-entry guard (issue #11). Every case builds a
- * real temporary Git repository and fake services shaped like the installed
- * DSH runtime, then asserts the guard resolves the target and applies the
- * owner boundary exactly as `enter_worktree` does.
- */
-
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -335,7 +328,7 @@ test('create window - reserves an unregistered name-only target until the call s
   ], { repository: main })
   allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'shared', { callId: 'call-a' }), services))
   refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call-b' }), services), 'shared', 'lead-a')
-  releaseWorktreeReservation({ callId: 'call-a' })
+  releaseWorktreeReservation({ callId: 'call-a', agent: agents.get('lead-a') })
   allow(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call-b2' }), services))
 })
 
@@ -347,7 +340,7 @@ test('create window - reserves a from create request until the call settles', t 
   ], { repository: main })
   allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'shared', { from: 'HEAD', callId: 'call-a' }), services))
   refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call-b' }), services), 'shared', 'lead-a')
-  releaseWorktreeReservation({ callId: 'call-a' })
+  releaseWorktreeReservation({ callId: 'call-a', agent: agents.get('lead-a') })
   allow(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call-b2' }), services))
 })
 
@@ -444,7 +437,7 @@ test('same-owner concurrency - keeps every in-flight same-owner call reserved', 
   ], { repository: main })
   allow(worktreeEntryDenial(enter(agents.get('worker'), 'one', { callId: 'call-w' }), services))
   allow(worktreeEntryDenial(enter(agents.get('lead'), 'one', { callId: 'call-l' }), services))
-  releaseWorktreeReservation({ callId: 'call-w' })
+  releaseWorktreeReservation({ callId: 'call-w', agent: agents.get('worker') })
   refuse(worktreeEntryDenial(enter(agents.get('other'), 'one', { callId: 'call-o' }), services), 'one', 'lead')
 })
 
@@ -459,8 +452,8 @@ test('same-owner concurrency - allows an independent session after every same-ow
   ], { repository: main })
   allow(worktreeEntryDenial(enter(agents.get('worker'), 'one', { callId: 'call-w' }), services))
   allow(worktreeEntryDenial(enter(agents.get('lead'), 'one', { callId: 'call-l' }), services))
-  releaseWorktreeReservation({ callId: 'call-w' })
-  releaseWorktreeReservation({ callId: 'call-l' })
+  releaseWorktreeReservation({ callId: 'call-w', agent: agents.get('worker') })
+  releaseWorktreeReservation({ callId: 'call-l', agent: agents.get('lead') })
   allow(worktreeEntryDenial(enter(agents.get('other'), 'one', { callId: 'call-o' }), services))
 })
 
