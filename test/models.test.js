@@ -535,6 +535,37 @@ test('GET rejects a bad scope and bad projects', async t => {
   }
 })
 
+test('user scope serves and saves with a stale project still selected', async t => {
+  const { deps, home } = makeDeps({ projects: [{ path: join(tmpdir(), 'pstack-gone-workspace'), title: 'gone' }] })
+  const project = makeProject()
+  clean(t, project, home)
+  const gone = join(tmpdir(), 'pstack-gone-workspace')
+  const read = await handleModelsApi(
+    { method: 'GET', url: `/pstack/api/models?scope=user&project=${encodeURIComponent(gone)}` },
+    deps,
+  )
+  assert.equal(read.status, 200, 'a stale project must not fail a user-scope read')
+  assert.equal(read.body.scope, 'user')
+  assert.equal(read.body.path, join(home, '.dsh', 'pstack-models.json'))
+  assert.equal(read.body.shadowedBy, null, 'a stale project shadows nothing')
+
+  const write = await handleModelsApi(
+    {
+      method: 'PUT',
+      url: '/pstack/api/models',
+      body: JSON.stringify({ scope: 'user', project: gone, config: EMPTY_CONFIG }),
+    },
+    deps,
+  )
+  assert.equal(write.status, 200, 'a stale project must not fail a user-scope save')
+  assert.equal(write.body.path, join(home, '.dsh', 'pstack-models.json'))
+  assert.ok(existsSync(join(home, '.dsh', 'pstack-models.json')))
+
+  const projectScope = await handleModelsApi({ method: 'GET', url: getUrl(gone) }, deps)
+  assert.equal(projectScope.status, 400, 'project scope still requires a live directory')
+  assert.equal(projectScope.body.error.code, 'INVALID_PROJECT')
+})
+
 test('PUT writes a valid config and answers 200', async t => {
   const { deps, state, home } = makeDeps()
   const project = makeProject()

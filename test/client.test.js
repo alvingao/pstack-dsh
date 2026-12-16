@@ -618,9 +618,23 @@ const USER_CONFIG = {
 }
 
 /** One fetch that serves the user file and records every request. */
-function userFileFetch({ config = USER_CONFIG, failProject } = {}) {
+function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}) {
   const requests = []
   let disk = config
+  const userDocument = () => ({
+    scope: 'user',
+    path: '/home/.dsh/pstack-models.json',
+    exists: true,
+    config: disk,
+    sourceVersion: 2,
+    error: null,
+    envOverride: null,
+    effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+    shadowedBy: null,
+    projects,
+    selectionEnabled: true,
+    routes: [CATALOG_ROUTE],
+  })
   return {
     requests,
     impl: async (url, init = {}) => {
@@ -630,27 +644,25 @@ function userFileFetch({ config = USER_CONFIG, failProject } = {}) {
         return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: disk }) }
       }
       const params = new URL(url, 'http://x').searchParams
-      if (failProject && params.get('project') === failProject) {
+      if (failProject !== undefined && params.get('project') === failProject) {
         return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
       }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          scope: 'user',
-          path: '/home/.dsh/pstack-models.json',
-          exists: true,
-          config: disk,
-          sourceVersion: 2,
-          error: null,
-          envOverride: null,
-          effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
-          shadowedBy: null,
-          projects: [],
-          selectionEnabled: true,
-          routes: [CATALOG_ROUTE],
-        }),
+      if (params.get('scope') === 'project') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ...userDocument(),
+            scope: 'project',
+            path: `${params.get('project')}/.dsh/pstack-models.json`,
+            exists: false,
+            config: null,
+            sourceVersion: null,
+            effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+          }),
+        }
       }
+      return { ok: true, status: 200, json: async () => userDocument() }
     },
   }
 }
@@ -741,6 +753,42 @@ test('the leave guard ignores clicks inside the page and clean drafts', async ()
   guard(outside)
   assert.deepEqual(page.confirmCalls, [], 'a control outside the row detail never asks the guard')
   assert.equal(outside.defaultPrevented, false, 'the host UI outside the row detail stays untouched')
+  page.unmount()
+})
+
+test('a failed keep-draft refresh keeps the draft, the selection, and the error', async () => {
+  const fetch = userFileFetch({
+    projects: [{ path: '/live', title: 'live' }, { path: '/gone', title: 'gone' }],
+    failProject: '/gone',
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeUser')[0].props.onClick()
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the user-scope edit is in the draft')
+
+  const confirmsBefore = page.confirmCalls.length
+  const projectSelect = findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0]
+  choose(projectSelect, '/gone')
+  await page.settle()
+
+  assert.equal(page.confirmCalls.length, confirmsBefore, 'the no-confirm project switch asks nothing')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn')?.props.value, 'low', 'the failed refresh keeps the draft')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays dirty',
+  )
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-statusError'))[0],
+    'the load error stays visible',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0].props.value,
+    '/gone',
+    'the page keeps the picked project instead of reverting',
+  )
   page.unmount()
 })
 
