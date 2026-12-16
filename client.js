@@ -601,6 +601,8 @@ window.__ModuleLoader__.load({
           if (id !== sequence.current) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
+            // The redirect names the next refresh.
+            if (keep) keepDraftFor.current = id + 1
             setProject(change.project)
             setScope(change.scope)
             return
