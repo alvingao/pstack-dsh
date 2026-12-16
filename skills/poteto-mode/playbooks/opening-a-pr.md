@@ -4,7 +4,7 @@ Invoked at the end of every other playbook.
 
 #### Worktree, commits, and separated cleanup
 
-Work from a git worktree off trunk, and keep unrelated work out of it. Enter the root session's worktree with `enter_worktree` before the root writes or runs live verification. `enter_worktree` comes from the optional DSH worktree bundle. When the profile has no such tool, create the root worktree on a new branch with `git worktree add -b <branch> .agents/worktrees/<name> <trunk-ref>` under the session workspace, create `.agents/worktrees/.gitignore` with `*` first when the pool is new, work only with absolute paths inside it and `bash(workdir="<path>")`, and report that the write boundary did not move. A worker worktree under the main checkout does not satisfy this rule. The operator's main checkout is read-only for every pstack session. Rebase into small, landable commits.
+Work from a git worktree off trunk, and keep unrelated work out of it. Enter the root session's worktree with `enter_worktree` and leave it with `exit_worktree`; both come from the optional DSH worktree bundle, and children inherit that directory. When the profile has no such tool, create the root worktree on a new branch with `git worktree add -b <branch> .agents/worktrees/<name> <trunk-ref>` under the session workspace, create `.agents/worktrees/.gitignore` with `*` first when the pool is new, and work only with absolute paths inside it and `bash(workdir="<path>")`. The session directory does not move, so report that the write boundary did not move. The root session must work in a worktree before it writes or runs live verification. A worker worktree created under the main checkout does not put the root session in a worktree. The operator's main checkout is read-only except for the worktree pool `.agents/worktrees/` and the repository's git metadata. Rebase into small, landable commits.
 
 Separate the three cleanup passes before review and push:
 
@@ -12,7 +12,7 @@ Separate the three cleanup passes before review and push:
 2. Run `/no-comments` (`../../no-comments/SKILL.md`) from the root lead when the diff adds or edits comments.
 3. Run `/unslop` (`../../unslop/SKILL.md`) and `/technical-writing` (`../../technical-writing/SKILL.md`) on English prose, docs, PR descriptions, and commit messages.
 
-Run all three passes on every new head, not only before the first review. Repeat them after any fix round that changes the diff.
+Run the applicable passes on every new head, not only before the first review. Repeat them after any fix round that changes the diff.
 
 #### DSH pre-PR adversarial review-fix loop
 
@@ -36,7 +36,7 @@ Run this loop before opening any non-trivial PR on DSH, where automated Bugbot r
 3. **Bounded convergence and stop-the-line.**
    - Re-run all repository checks and dispatch a fresh blinded reviewer pass over the updated diff.
    - Cap automatic review-fix loops at 2 to 3 rounds (default maximum 3 rounds).
-   - If the last allowed review round found a `P0` or `P1`, run the cleanup passes on the fixed head, then give it one fresh verification-only reviewer pass over the whole final diff before the PR opens. Triage that pass in step 2. The pass looks for regressions in the fix and does not start another fix round. If triage confirms a new `P0` or `P1`, stop and report the blockers. A repro script or the fixer's test does not replace this pass.
+   - If the last allowed review round found a `P0` or `P1`, run the cleanup passes on the fixed head, then give it one fresh verification-only reviewer pass with at least two seats over the whole final diff before the PR opens. Triage the pass under step 2. If it confirms a new `P0` or `P1`, stop the line and report the blockers instead of dispatching a fixer. The pass looks for regressions in the fix and does not start another fix round. A repro script or the fixer's test does not replace this pass.
    - When verified `P0` and `P1` counts reach 0, any final verification pass is done, and all checks pass, open the PR.
    - If verified `P0` or `P1` blockers persist past the cap, stop the line. Do not open the PR and do not loop indefinitely. Report the unresolved blockers, repro commands, and attempted fixes to the human.
 

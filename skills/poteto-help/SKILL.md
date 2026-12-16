@@ -144,7 +144,7 @@ Principles are one-rule skills that `/poteto-mode` reads and cites in its replie
 | A new model choice had no effect | The rule from `/setup-pstack` applies to new chats. Start one. |
 | Runs cost more than expected | See the cost paragraph under Get set up. |
 | A skill didn't load on its own | Only `/setup-pstack` loads from the user's words. The others load when the user types them or when `/poteto-mode` runs them, and it doesn't run every skill. |
-| Parallel agents overwrote each other | Give each agent its own `git worktree` and instruct it to operate with absolute paths inside that worktree and `bash(workdir=...)` (or use `enter_worktree` when the profile has it and you are isolating the parent session). |
+| Parallel agents overwrote each other | Give each agent its own `git worktree` and instruct it to operate with absolute paths inside that worktree and `bash(workdir=...)` (or use `enter_worktree` when the profile has it and you are isolating the parent session). See the worktree rules in [`poteto-mode`](../poteto-mode/SKILL.md). |
 | An overnight run moved but finished nothing | Give it a finish condition that can pass or fail, not a duration. Use the Autonomous run playbook with DSH scheduled tasks (`schedule_create`) or a background watcher. See [guide page 7](../../docs/guide/07-overnight.md). |
 | The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
 

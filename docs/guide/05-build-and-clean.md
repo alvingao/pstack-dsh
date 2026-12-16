@@ -58,7 +58,7 @@ In context, that's enough. [`/tdd`](../../skills/tdd/SKILL.md) writes the smalle
 
 ## Clean before you commit
 
-The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) runs three separate cleanup passes before review and commit. Run [`/deslop`](../../skills/deslop/SKILL.md) on code diffs to strip unjustified guards, dead fallbacks, out-of-scope edits, vacuous tests, hardcoded machine paths, and unverified doc claims. Run [`/no-comments`](../../skills/no-comments/SKILL.md) to audit comments on the diff. Apply [`/unslop`](../../skills/unslop/SKILL.md) to prose such as docs, PR descriptions, and commit messages. Run the passes again on every new head. Cleanup from the first review head does not cover later fix rounds.
+The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) runs three separate cleanup passes before review and commit. Run [`/deslop`](../../skills/deslop/SKILL.md) on code diffs to strip unjustified guards, dead fallbacks, out-of-scope edits, vacuous tests, hardcoded machine paths, and unverified doc claims. Run [`/no-comments`](../../skills/no-comments/SKILL.md) to audit comments on the diff. Apply [`/unslop`](../../skills/unslop/SKILL.md) to prose such as docs, PR descriptions, and commit messages.
 
 For prose, `/unslop` takes a target and any extra rules you have:
 
