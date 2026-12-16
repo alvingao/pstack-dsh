@@ -33,6 +33,8 @@ window.__ModuleLoader__.load({
     }
     const EMPTY_CONFIG = { version: 2, profiles: {} }
     const RESERVED_PROFILE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
+    const DRAFT_STORAGE_PREFIX = '@tanyun/pstack-dsh#models-draft:'
+    const DRAFT_STORAGE_VERSION = 1
 
     function clone(value) {
       return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
@@ -248,6 +250,61 @@ window.__ModuleLoader__.load({
       return dirty && saveState?.kind === 'success'
     }
 
+    function draftKey(path) {
+      return `${DRAFT_STORAGE_PREFIX}${path}`
+    }
+
+    /** Storage can be missing or throw; draft persistence never breaks the page. */
+    function draftStorage() {
+      try {
+        return window.sessionStorage ?? null
+      } catch {
+        return null
+      }
+    }
+
+    function readStoredDraft(path) {
+      const storage = draftStorage()
+      if (storage === null || typeof path !== 'string') return null
+      let raw
+      try {
+        raw = storage.getItem(draftKey(path))
+      } catch {
+        return null
+      }
+      if (raw === null || raw === undefined) return null
+      let envelope = null
+      try {
+        envelope = JSON.parse(raw)
+      } catch {
+        envelope = null
+      }
+      const config = isRouteObject(envelope) && envelope.version === DRAFT_STORAGE_VERSION ? envelope.config : null
+      if (isRouteObject(config)) return config
+      removeStoredDraft(path)
+      return null
+    }
+
+    function writeStoredDraft(path, draft) {
+      const storage = draftStorage()
+      if (storage === null || typeof path !== 'string') return
+      try {
+        storage.setItem(draftKey(path), JSON.stringify({ version: DRAFT_STORAGE_VERSION, config: draft }))
+      } catch {
+        // Storage that rejects the write still keeps the page editing.
+      }
+    }
+
+    function removeStoredDraft(path) {
+      const storage = draftStorage()
+      if (storage === null || typeof path !== 'string') return
+      try {
+        storage.removeItem(draftKey(path))
+      } catch {
+        // A failed removal leaves a draft the next load revalidates.
+      }
+    }
+
     /** A keep-draft flag names one refresh id; only that refresh claims it. */
     function claimsKeepDraft(flagId, id) {
       if (flagId === null || flagId === undefined) return { keep: false, next: null }
@@ -416,6 +473,7 @@ window.__ModuleLoader__.load({
       hiddenInvalid: 'Another profile holds an invalid route:',
       filePathLabel: 'File',
       unsaved: 'Unsaved changes',
+      draftRestored: 'An earlier draft of this file was restored.',
       applyHint: 'Saved changes apply on the next pstack skill load.',
     }
 
@@ -476,6 +534,7 @@ window.__ModuleLoader__.load({
       hiddenInvalid: '另一个预设包含无效路由：',
       filePathLabel: '文件',
       unsaved: '有未保存的更改',
+      draftRestored: '已恢复该文件的早期草稿。',
       applyHint: '保存的更改在下次加载 pstack 技能时生效。',
     }
 
@@ -581,6 +640,7 @@ window.__ModuleLoader__.load({
       const [nameIssue, setNameIssue] = useState(null)
       const [saveState, setSaveState] = useState(null)
       const [selectReset, setSelectReset] = useState(0)
+      const [restored, setRestored] = useState(false)
       const sequence = useRef(0)
       const bootstrapped = useRef(false)
       const loadedQuery = useRef(null)
@@ -617,6 +677,13 @@ window.__ModuleLoader__.load({
         reservedNames: issues.reservedNames,
       })
 
+      /** Every draft change stores at once, so an unmount cannot outrun a passive effect. */
+      function updateDraft(next) {
+        if (canonical(next) !== canonical(base)) writeStoredDraft(data.path, next)
+        else removeStoredDraft(data.path)
+        setDraft(next)
+      }
+
       const refresh = useCallback(async () => {
         const id = sequence.current + 1
         sequence.current = id
@@ -637,8 +704,18 @@ window.__ModuleLoader__.load({
           setData(body)
           loadedQuery.current = { scope, project }
           if (!keep) {
-            setDraft(clone(body.config ?? EMPTY_CONFIG))
-            setNameDraft(nextProfileName(body.config?.profiles ?? {}))
+            const loaded = body.config ?? EMPTY_CONFIG
+            const stored = readStoredDraft(body.path)
+            if (stored !== null && canonical(stored) !== canonical(loaded)) {
+              setDraft(stored)
+              setNameDraft(nextProfileName(stored.profiles ?? {}))
+              setRestored(true)
+            } else {
+              if (stored !== null) removeStoredDraft(body.path)
+              setDraft(clone(loaded))
+              setNameDraft(nextProfileName(loaded.profiles ?? {}))
+              setRestored(false)
+            }
             setNameIssue(null)
           }
           setSaveState(null)
@@ -718,6 +795,10 @@ window.__ModuleLoader__.load({
         if (staleSavedStatus(dirty, saveState)) setSaveState(null)
       }, [dirty, saveState])
 
+      useEffect(() => {
+        if (!dirty) setRestored(false)
+      }, [dirty])
+
       function confirmDiscard() {
         return !dirty || window.confirm(t('switchConfirm'))
       }
@@ -725,17 +806,22 @@ window.__ModuleLoader__.load({
       function onScopeChange(next) {
         if (next === scope || saving) return
         if (!confirmDiscard()) return
+        if (dirty) removeStoredDraft(data.path)
         setSaveState(null)
         setScope(next)
       }
 
+      // In user scope the project only feeds shadowedBy, so the file and the draft stay.
       function onProjectChange(next) {
         if (next === project || saving) return
         if (scope === 'user') {
           keepDraftOnNextRefresh()
-        } else if (!confirmDiscard()) {
-          setSelectReset(count => count + 1)
-          return
+        } else {
+          if (!confirmDiscard()) {
+            setSelectReset(count => count + 1)
+            return
+          }
+          if (dirty) removeStoredDraft(data.path)
         }
         setSaveState(null)
         setProject(next)
@@ -744,7 +830,7 @@ window.__ModuleLoader__.load({
       function onSelectProfile(name) {
         if (name === activeProfile) return
         if (dirty && !window.confirm(t('profileSwitchConfirm'))) return
-        setDraft(withSwitchedProfile(draft, name))
+        updateDraft(withSwitchedProfile(draft, name))
       }
 
       function onNameDraft(value) {
@@ -760,7 +846,7 @@ window.__ModuleLoader__.load({
           return
         }
         const next = withNewProfile(draft, name)
-        setDraft(next)
+        updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
       }
@@ -774,7 +860,7 @@ window.__ModuleLoader__.load({
           return
         }
         const next = withDuplicatedProfile(draft, name)
-        setDraft(next)
+        updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
       }
@@ -788,7 +874,7 @@ window.__ModuleLoader__.load({
           return
         }
         const next = withRenamedProfile(draft, name)
-        setDraft(next)
+        updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
       }
@@ -796,7 +882,7 @@ window.__ModuleLoader__.load({
       function onDelete() {
         if (activeProfile === null) return
         const next = withDeletedProfile(draft)
-        setDraft(next)
+        updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
       }
@@ -809,7 +895,7 @@ window.__ModuleLoader__.load({
 
       function onProvider(role, row, providerId) {
         const value = providerId === INHERIT ? (row.seatRow ? INHERIT : undefined) : { provider: providerId }
-        setDraft(editSeat(draft, role, row.seatIndex, value))
+        updateDraft(editSeat(draft, role, row.seatIndex, value))
       }
 
       function onModel(role, row, modelId) {
@@ -818,7 +904,7 @@ window.__ModuleLoader__.load({
         const entry = catalogEntry(catalog, current.provider, modelId)
         const route = { provider: current.provider, model: modelId }
         if (entry?.defaultEffort) route.reasoning_effort = entry.defaultEffort
-        setDraft(editSeat(draft, role, row.seatIndex, route))
+        updateDraft(editSeat(draft, role, row.seatIndex, route))
       }
 
       function onEffort(role, row, effortId) {
@@ -826,15 +912,15 @@ window.__ModuleLoader__.load({
         if (!isRouteObject(current) || typeof current.provider !== 'string' || typeof current.model !== 'string') return
         const route = { provider: current.provider, model: current.model }
         if (effortId !== '') route.reasoning_effort = effortId
-        setDraft(editSeat(draft, role, row.seatIndex, route))
+        updateDraft(editSeat(draft, role, row.seatIndex, route))
       }
 
       function onAddSeat(role) {
-        setDraft(addSeat(draft, role))
+        updateDraft(addSeat(draft, role))
       }
 
       function onRemoveSeat(role, row) {
-        setDraft(removeSeat(draft, role, row.seatIndex))
+        updateDraft(removeSeat(draft, role, row.seatIndex))
       }
 
       async function fileExistsNow() {
@@ -856,6 +942,7 @@ window.__ModuleLoader__.load({
           }
           const body = await putModels(scope, project, sessionId, draft)
           const config = body?.config ?? clone(draft)
+          removeStoredDraft(data.path)
           setData(previous => previous === null
             ? previous
             : { ...previous, path: body?.path ?? previous.path, config, exists: true, error: null, sourceVersion: 2 })
@@ -868,7 +955,10 @@ window.__ModuleLoader__.load({
 
       async function onReload() {
         if (loading || saving) return
-        if (dirty && !window.confirm(t('reloadConfirm'))) return
+        if (dirty) {
+          if (!window.confirm(t('reloadConfirm'))) return
+          removeStoredDraft(data.path)
+        }
         await refresh()
       }
 
@@ -886,6 +976,10 @@ window.__ModuleLoader__.load({
         h(ScopeBar, { t, scope, project, projects: data.projects ?? [], selectReset, busy, onScopeChange, onProjectChange }),
         loading || loadError !== null ? h(StatusLine, { t, loading, loadError }) : null,
         h(Notices, { t, data }),
+        restored && dirty
+          ? h('div', { className: 'pstack-models-notices' },
+              h('p', { className: 'pstack-models-notice', role: 'status' }, t('draftRestored')))
+          : null,
         h('fieldset', { className: 'pstack-models-editors', disabled: busy },
           h(ProfileSection, {
             t, draft, activeProfile, shadowed: data.shadowedBy, nameDraft, nameIssue, busy,
