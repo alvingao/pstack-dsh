@@ -777,6 +777,75 @@ test('a different session id for the same path restores the draft', async () => 
   second.unmount()
 })
 
+test('an in-place same-file project change shows no restore notice and keeps the editing state', async () => {
+  const fetch = userFileFetch({ projects: [{ path: '/one', title: 'one' }, { path: '/two', title: 'two' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  choose(projectSelect(page), '/two')
+  await page.settle()
+  assert.equal(restoreNotice(page), undefined, 'a same-file project change presents no restored draft')
+  assert.equal(effortValue(page), 'low', 'the draft survives the project change')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input')[0].props.value,
+    'cheap',
+    'the typed name survives the project change',
+  )
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays dirty',
+  )
+  assert.deepEqual(page.confirmCalls, [], 'the same-file project change asks nothing')
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save reports success')
+
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  choose(projectSelect(page), '/one')
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the saved status survives the next project change')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input')[0].props.value,
+    'cheap',
+    'the typed name survives the next project change',
+  )
+  assert.equal(restoreNotice(page), undefined, 'no restore notice appears after the save')
+  page.unmount()
+})
+
+test('a session change on the mounted page shows no restore notice', async () => {
+  const fetch = userFileFetch()
+  let session = 'session-a'
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, useSessions: () => session })
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  session = 'session-b'
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'y' } })
+  await page.settle()
+  assert.equal(restoreNotice(page), undefined, 'a session change on the mounted page presents no restored draft')
+  assert.equal(effortValue(page), 'low', 'the draft survives the session change')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input')[0].props.value,
+    'y',
+    'the typed name survives the session change',
+  )
+  assert.ok(
+    fetch.requests.some(request => request.includes('session=session-b')),
+    'the page still refreshes the catalog for the new session',
+  )
+  page.unmount()
+})
+
 test('a successful save clears the stored draft', async () => {
   const storage = createSessionStorage()
   const fetch = userFileFetch()
