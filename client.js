@@ -376,6 +376,7 @@ window.__ModuleLoader__.load({
       saving: 'Saving…',
       saveSuccess: 'Saved.',
       saveFailed: 'Save failed:',
+      saveCheckFailed: 'The file state could not be checked. The save was stopped.',
       saveConfirm: 'This file already exists. Overwrite it?',
       reloadConfirm: 'Discard unsaved changes and reload?',
       switchConfirm: 'Discard unsaved changes?',
@@ -437,6 +438,7 @@ window.__ModuleLoader__.load({
       saving: '正在保存…',
       saveSuccess: '已保存。',
       saveFailed: '保存失败：',
+      saveCheckFailed: '无法确认该文件的状态。已停止保存。',
       saveConfirm: '该文件已存在。要覆盖吗？',
       reloadConfirm: '放弃未保存的更改并重新加载？',
       switchConfirm: '放弃未保存的更改？',
@@ -825,12 +827,13 @@ window.__ModuleLoader__.load({
         updateDraft(removeSeat(draft, role, row.seatIndex))
       }
 
+      /** The file's existence, or null when the check itself failed. */
       async function fileExistsNow() {
         try {
           const body = await fetchModels(scope, project, sessionId)
           return body?.exists === true
         } catch {
-          return data?.exists === true
+          return null
         }
       }
 
@@ -838,7 +841,12 @@ window.__ModuleLoader__.load({
         if (saveDisabled) return
         setSaveState({ kind: 'saving' })
         try {
-          if (await fileExistsNow() && !window.confirm(t('saveConfirm'))) {
+          const exists = await fileExistsNow()
+          if (exists === null) {
+            setSaveState({ kind: 'error', text: t('saveCheckFailed') })
+            return
+          }
+          if (exists && !window.confirm(t('saveConfirm'))) {
             setSaveState(null)
             return
           }
