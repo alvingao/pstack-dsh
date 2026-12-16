@@ -866,9 +866,9 @@ test('a file with two invalid profiles can be repaired and saved', async () => {
   await page.settle()
   assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 1, 'one save leaves the page')
   assert.deepEqual(fetch.disk().profiles, {
-    a: { routes: { 'bug-fix': 'inherit-parent' } },
-    b: { routes: { 'bug-fix': 'inherit-parent' } },
-  }, 'both repairs reach the file')
+    a: { routes: {} },
+    b: { routes: {} },
+  }, 'both repairs reach the file: each invalid route is gone')
   page.unmount()
 })
 
@@ -887,6 +887,7 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
   await page.settle()
 
   findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
   findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'newProfile')[0].props.onClick()
   await page.settle()
   assert.deepEqual(profileNames(page), ['large', 'fast', 'cheap'], 'the new profile exists in the draft')
@@ -899,9 +900,13 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
   await page.settle()
   choose(providerSelect(page, 'bug-fix'), 'p')
   await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: modelColumn'), 'm')
+  await page.settle()
   clickProfile(page, 'fast')
   await page.settle()
   choose(providerSelect(page, 'bug-fix'), 'p')
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: modelColumn'), 'm')
   await page.settle()
   clickProfile(page, 'large')
   await page.settle()

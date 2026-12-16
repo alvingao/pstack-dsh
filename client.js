@@ -62,9 +62,9 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    /** The draft after a profile switch: the loaded config with the chosen profile active. */
-    function withSwitchedProfile(draft, base, name) {
-      return { ...clone(base), activeProfile: name }
+    /** The draft after a profile switch: the same edits with the chosen profile active. */
+    function withSwitchedProfile(draft, name) {
+      return { ...draft, activeProfile: name }
     }
 
     function withNewProfile(draft, name) {
@@ -336,6 +336,7 @@ window.__ModuleLoader__.load({
       saveConfirm: 'This file already exists. Overwrite it?',
       reloadConfirm: 'Discard unsaved changes and reload?',
       switchConfirm: 'Discard unsaved changes?',
+      profileSwitchConfirm: 'Unsaved changes are kept. Switch profile?',
       scopeLabel: 'Scope',
       scopeProject: 'Project',
       scopeUser: 'User',
@@ -395,6 +396,7 @@ window.__ModuleLoader__.load({
       saveConfirm: '该文件已存在。要覆盖吗？',
       reloadConfirm: '放弃未保存的更改并重新加载？',
       switchConfirm: '放弃未保存的更改？',
+      profileSwitchConfirm: '未保存的更改会保留。要切换预设吗？',
       scopeLabel: '范围',
       scopeProject: '项目',
       scopeUser: '用户',
@@ -665,8 +667,8 @@ window.__ModuleLoader__.load({
 
       function onSelectProfile(name) {
         if (name === activeProfile) return
-        if (!confirmDiscard()) return
-        setDraft(withSwitchedProfile(draft, base, name))
+        if (dirty && !window.confirm(t('profileSwitchConfirm'))) return
+        setDraft(withSwitchedProfile(draft, name))
       }
 
       function onNameDraft(value) {
