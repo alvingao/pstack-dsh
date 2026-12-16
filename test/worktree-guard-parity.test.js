@@ -475,3 +475,84 @@ test('same-owner concurrency - allows a subagent to enter while its own lead hol
   allow(worktreeEntryDenial(enter(agents.get('lead'), 'one', { callId: 'call-l' }), services))
   allow(worktreeEntryDenial(enter(agents.get('worker'), 'one', { callId: 'call-w' }), services))
 })
+
+test('call id - ignores another session result that repeats the call id', t => {
+  const { main } = repository(t, 'pstack-parity-callid-')
+  const { agents, services } = runtime([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+    { id: 'lead-c', cwd: main },
+  ], { repository: main })
+  allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'shared', { callId: 'call_0' }), services))
+  releaseWorktreeReservation({ callId: 'call_0', name: 'read', agent: agents.get('lead-b') })
+  git(main, 'worktree', 'add', join(main, DEFAULT_POOL, 'shared'), '-b', 'shared')
+  refuse(worktreeEntryDenial(enter(agents.get('lead-c'), 'shared', { callId: 'call_1' }), services), 'shared', 'lead-a')
+})
+
+test('call id - ignores the release of a refused call from another session', t => {
+  const { main } = repository(t, 'pstack-parity-callid-denied-')
+  const { agents, services } = runtime([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+  ], { repository: main })
+  allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'shared', { callId: 'call_0' }), services))
+  refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call_0' }), services), 'shared', 'lead-a')
+  releaseWorktreeReservation({ callId: 'call_0', name: 'enter_worktree', agent: agents.get('lead-b') })
+  git(main, 'worktree', 'add', join(main, DEFAULT_POOL, 'shared'), '-b', 'shared')
+  refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call_1' }), services), 'shared', 'lead-a')
+})
+
+test('call id - keeps the reservation when a result has no session', t => {
+  const { main } = repository(t, 'pstack-parity-callid-collision-')
+  const { agents, services } = runtime([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+  ], { repository: main })
+  allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'one', { callId: 'call-0' }), services))
+  releaseWorktreeReservation({ callId: 'call-0' })
+  refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'one', { callId: 'call-0' }), services), 'one', 'lead-a')
+})
+
+test('stale holder - refuses a create at the recorded directory of a live session', t => {
+  const { main, pool } = repository(t, 'pstack-parity-stale-recreate-', {
+    worktrees: [['one', join(DEFAULT_POOL, 'one')]],
+  })
+  const { agents, services } = runtime([
+    { id: 'holder', cwd: main, directory: pool.get('one') },
+    { id: 'caller', cwd: main },
+  ], { repository: main })
+  git(main, 'worktree', 'remove', pool.get('one'))
+  git(main, 'branch', '-D', 'one')
+  refuse(worktreeEntryDenial(enter(agents.get('caller'), 'one', { callId: 'call-a' }), services), 'one', 'holder')
+})
+
+test('create aliases - merges a case-alias name into the reservation of an uncreated target', t => {
+  const { main } = repository(t, 'pstack-parity-case-alias-create-')
+  if (!foldsCase(main, join(dirname(main), 'MAIN'))) {
+    t.skip('the filesystem is case-sensitive, so the two spellings name different targets')
+    return
+  }
+  const { agents, services } = runtime([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+    { id: 'lead-c', cwd: main },
+  ], { repository: main })
+  allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'Shared', { callId: 'call-a' }), services))
+  refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call-b' }), services), 'shared', 'lead-a')
+  refuse(worktreeEntryDenial(enter(agents.get('lead-c'), 'Shared', { callId: 'call-c' }), services), 'Shared', 'lead-a')
+  git(main, 'worktree', 'add', join(main, DEFAULT_POOL, 'Shared'), '-b', 'Shared')
+  refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'shared', { callId: 'call-b2' }), services), 'shared', 'lead-a')
+})
+
+test('create aliases - merges a dangling symlink alias into the reservation of an uncreated target', t => {
+  const { main } = repository(t, 'pstack-parity-symlink-alias-create-')
+  const pool = join(main, DEFAULT_POOL)
+  mkdirSync(pool, { recursive: true })
+  symlinkSync('one', join(pool, 'alias'))
+  const { agents, services } = runtime([
+    { id: 'lead-a', cwd: main },
+    { id: 'lead-b', cwd: main },
+  ], { repository: main })
+  allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'one', { callId: 'a' }), services))
+  refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'alias', { callId: 'b' }), services), 'alias', 'lead-a')
+})
