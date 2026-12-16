@@ -244,6 +244,11 @@ window.__ModuleLoader__.load({
         || reservedNames?.length > 0
     }
 
+    /** True when the footer still claims a save for a draft the user has changed. */
+    function staleSavedStatus(dirty, saveState) {
+      return dirty && saveState?.kind === 'success'
+    }
+
     /** A keep-draft flag names one refresh id; only that refresh claims it. */
     function claimsKeepDraft(flagId, id) {
       if (flagId === null || flagId === undefined) return { keep: false, next: null }
@@ -659,6 +664,11 @@ window.__ModuleLoader__.load({
         document.addEventListener('click', guard, true)
         return () => document.removeEventListener('click', guard, true)
       }, [dirty, t])
+
+      // The footer must not call a changed draft saved, whatever edited it.
+      useEffect(() => {
+        if (staleSavedStatus(dirty, saveState)) setSaveState(null)
+      }, [dirty, saveState])
 
       function confirmDiscard() {
         return !dirty || window.confirm(t('switchConfirm'))
@@ -1142,6 +1152,7 @@ window.__ModuleLoader__.load({
         claimsKeepDraft,
         reconcileProject,
         leavingControl,
+        staleSavedStatus,
       },
     }
   },
