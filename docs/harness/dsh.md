@@ -43,7 +43,7 @@ DSH's `subagent` tool accepts only `description`, `prompt`, optional `name`, and
 | `readonly: true` | No field. Say in the prompt that the brief is read-only, point it at `read`, `grep`, `glob`, and read-only `bash`, then check `git status` afterward. |
 | `readonly: false` | Omit; the child has normal tools. |
 | `run_in_background: true` | Omit. Every DSH subagent runs asynchronously; its completion notice arrives as a new turn. |
-| `environment: "cloud"` | No cloud agents. For a worker worktree, use the worktree rules in `skills/poteto-mode/SKILL.md`. When the parent itself works in an isolated worktree, enter it per the same rules so children inherit that directory. |
+| `environment: "cloud"` | No cloud agents. For a worker worktree, use the worktree rules in `skills/poteto-mode/SKILL.md`. When the parent itself works in an isolated worktree, enter it per the same rules. |
 | `environment: "local"` | Omit. Children inherit the parent session's working directory. When a child needs a separate worktree, see the worktree rules in `skills/poteto-mode/SKILL.md`. |
 | `cloud_base_branch` | Tell the child to fetch and check out that branch inside its worktree. |
 | `resume` | `send_message` to the named child, only while it is active or after it settles if its backend supports continuation. |
