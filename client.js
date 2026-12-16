@@ -600,6 +600,7 @@ window.__ModuleLoader__.load({
       const skipNextLoad = useRef(false)
       const openPath = useRef(null)
       const lastDirty = useRef(false)
+      const saveInFlight = useRef(false)
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -651,25 +652,29 @@ window.__ModuleLoader__.load({
           setData(body)
           loadedQuery.current = { scope, project }
           const loaded = body.config ?? EMPTY_CONFIG
-          if (openPath.current !== body.path) {
-            openPath.current = body.path
-            const stored = readStoredDraft(body.path)
-            if (stored !== null && canonical(stored) !== canonical(loaded)) {
-              setDraft(stored)
-              setNameDraft(nextProfileName(stored.profiles ?? {}))
-              setRestored(true)
-            } else {
-              if (stored !== null) removeStoredDraft(body.path)
+          // A save owns the page until it completes: the refresh may
+          // update the document, but not the draft or its status.
+          if (!saveInFlight.current) {
+            if (openPath.current !== body.path) {
+              openPath.current = body.path
+              const stored = readStoredDraft(body.path)
+              if (stored !== null && canonical(stored) !== canonical(loaded)) {
+                setDraft(stored)
+                setNameDraft(nextProfileName(stored.profiles ?? {}))
+                setRestored(true)
+              } else {
+                if (stored !== null) removeStoredDraft(body.path)
+                setDraft(clone(loaded))
+                setNameDraft(nextProfileName(loaded.profiles ?? {}))
+                setRestored(false)
+              }
+              setNameIssue(null)
+              setSaveState(null)
+            } else if (!lastDirty.current) {
+              // The same file stays open in the tab: the editing state
+              // stays, and only a clean draft follows the disk.
               setDraft(clone(loaded))
-              setNameDraft(nextProfileName(loaded.profiles ?? {}))
-              setRestored(false)
             }
-            setNameIssue(null)
-            setSaveState(null)
-          } else if (!lastDirty.current) {
-            // The same file stays open in the tab: the editing state
-            // stays, and only a clean draft follows the disk.
-            setDraft(clone(loaded))
           }
           if (!bootstrapped.current) {
             bootstrapped.current = true
@@ -868,6 +873,7 @@ window.__ModuleLoader__.load({
 
       async function onSave() {
         if (saveDisabled) return
+        saveInFlight.current = true
         setSaveState({ kind: 'saving' })
         try {
           const exists = await fileExistsNow()
@@ -881,7 +887,10 @@ window.__ModuleLoader__.load({
           }
           const body = await putModels(scope, project, sessionId, draft)
           const config = body?.config ?? clone(draft)
-          removeStoredDraft(data.path)
+          // Remove the stored draft only when no newer edit or page
+          // replaced it while this save was running.
+          const stored = readStoredDraft(data.path)
+          if (stored === null || canonical(stored) === canonical(draft)) removeStoredDraft(data.path)
           setData(previous => previous === null
             ? previous
             : { ...previous, path: body?.path ?? previous.path, config, exists: true, error: null, sourceVersion: 2 })
@@ -889,6 +898,8 @@ window.__ModuleLoader__.load({
           setSaveState({ kind: 'success' })
         } catch (error) {
           setSaveState({ kind: 'error', text: formatError(error) })
+        } finally {
+          saveInFlight.current = false
         }
       }
 
