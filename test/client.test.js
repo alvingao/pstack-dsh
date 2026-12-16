@@ -1150,6 +1150,118 @@ test('a failed refresh keeps the draft, the picked project, and the error', asyn
   page.unmount()
 })
 
+function pressedScopes(page) {
+  return findElements(page.tree(), node => node.type === 'button'
+    && String(node.props.className ?? '').includes('pstack-models-scopeButton'))
+    .filter(button => button.props['aria-pressed'] === true)
+    .map(button => button.children.join(''))
+}
+
+function projectSelect(page) {
+  return findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0]
+}
+
+test('a failed project load reverts the pick and never writes the other file', async () => {
+  const projectA = '/proj-a'
+  const projectB = '/proj-b'
+  const fileA = `${projectA}/.dsh/pstack-models.json`
+  const fileB = `${projectB}/.dsh/pstack-models.json`
+  const configA = { version: 2, activeProfile: 'a', profiles: { a: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } } }
+  const configB = { version: 2, activeProfile: 'b', profiles: { b: { routes: { 'bug-fix': 'inherit-parent' } } } }
+  const projects = [{ path: projectA, title: 'a' }, { path: projectB, title: 'b' }]
+  const puts = []
+  let diskB = plain(configB)
+  let failProjectB = false
+  const doc = (scope, path, config, exists) => ({
+    scope, path, exists, config, sourceVersion: exists ? 2 : null, error: null, envOverride: null,
+    effective: { scope: 'project', path: fileA },
+    shadowedBy: null, projects, selectionEnabled: true, routes: [CATALOG_ROUTE],
+  })
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      puts.push(body)
+      if (body.project === projectB) diskB = body.config
+      return { ok: true, status: 200, json: async () => ({ path: body.project === projectB ? fileB : fileA, config: body.config }) }
+    }
+    const params = new URL(url, 'http://x').searchParams
+    if (params.get('scope') === 'project') {
+      const project = params.get('project')
+      if (project === projectB) {
+        if (failProjectB) return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+        return { ok: true, status: 200, json: async () => doc('project', fileB, configB, true) }
+      }
+      return { ok: true, status: 200, json: async () => doc('project', fileA, configA, true) }
+    }
+    return { ok: true, status: 200, json: async () => doc('user', '/home/.dsh/pstack-models.json', null, false) }
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => true })
+  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the page opens on project a')
+  editEffort(page, 'low')
+  await page.settle()
+
+  failProjectB = true
+  choose(projectSelect(page), projectB)
+  await page.settle()
+
+  assert.equal(projectSelect(page).props.value, projectA, 'the failed load reverts the pick')
+  assert.equal(pagePath(page), fileA, 'the footer keeps the loaded file')
+  assert.equal(effortValue(page), 'high', 'the confirmed discard does not leave a live draft')
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'only the switch asked anything')
+  assert.equal(puts.length, 0, 'no save leaves the page')
+  assert.deepEqual(diskB, plain(configB), 'project b keeps its own config')
+  page.unmount()
+})
+
+test('a failed scope switch reverts the scope and saves nothing into the other file', async () => {
+  const fileA = '/proj/.dsh/pstack-models.json'
+  const configA = { version: 2, activeProfile: 'a', profiles: { a: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } } }
+  const projects = [{ path: '/proj', title: 'proj' }]
+  const puts = []
+  let failUserGet = false
+  const doc = (scope, path, config, exists) => ({
+    scope, path, exists, config, sourceVersion: exists ? 2 : null, error: null, envOverride: null,
+    effective: { scope: 'project', path: fileA },
+    shadowedBy: null, projects, selectionEnabled: true, routes: [CATALOG_ROUTE],
+  })
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      puts.push(body)
+      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: body.config }) }
+    }
+    const params = new URL(url, 'http://x').searchParams
+    if (params.get('scope') === 'user') {
+      if (failUserGet) return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+      return { ok: true, status: 200, json: async () => doc('user', '/home/.dsh/pstack-models.json', null, false) }
+    }
+    return { ok: true, status: 200, json: async () => doc('project', fileA, configA, true) }
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => true })
+  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the page opens on the project file')
+  editEffort(page, 'low')
+  await page.settle()
+
+  failUserGet = true
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeUser')[0].props.onClick()
+  await page.settle()
+
+  assert.deepEqual(pressedScopes(page), ['scopeProject'], 'the failed switch reverts the scope')
+  assert.equal(pagePath(page), fileA, 'the footer keeps the loaded file')
+  assert.equal(effortValue(page), 'high', 'the confirmed discard does not leave a live draft')
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'only the switch asked anything')
+  assert.equal(puts.length, 0, 'no save leaves the page')
+  page.unmount()
+})
+
 test('a vanished project keeps the user-scope draft through the redirect', async () => {
   let projects = [{ path: '/live', title: 'live' }, { path: '/gone', title: 'gone' }]
   const requests = []
