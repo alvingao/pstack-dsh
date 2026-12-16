@@ -114,7 +114,7 @@ A long chat accumulates context from the last task. When you change subjects, sa
 
 ## Give parallel work its own worktree
 
-If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. DSH runs subagents locally and has no cloud subagents, so isolate work with `git worktree`. When the parent session itself needs an isolated checkout, use `enter_worktree` and `exit_worktree` so its subagents inherit that directory. For parallel subagents, create one `git worktree` per writer and instruct each subagent to operate only with absolute paths inside its worktree and `bash(workdir="<path>")`.
+If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. DSH runs subagents locally and has no cloud subagents, so isolate work with `git worktree`. See the worktree rules in the [poteto-mode skill](../../skills/poteto-mode/SKILL.md) and the [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md).
 
 Ask for a worktree up front:
 
@@ -122,7 +122,7 @@ Ask for a worktree up front:
 /poteto-mode new task. branch off <base> in a fresh worktree, then port the parser change there.
 ```
 
-Each task in its own branch and worktree means no agent stomps another's files. Worktrees cost disk and machine resources, so a laptop runs only a handful at once. The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) already works from a worktree for code changes, so mostly you only say this when a specific base or location matters.
+Each task in its own branch and worktree means no agent stomps another's files. Worktrees cost disk and machine resources, so a laptop runs only a handful at once. The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) already works from a worktree, so mostly you only say this when a specific base or location matters.
 
 Worktrees accumulate. When disk gets tight, ask:
 

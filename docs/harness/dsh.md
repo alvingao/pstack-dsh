@@ -43,8 +43,8 @@ DSH's `subagent` tool accepts only `description`, `prompt`, optional `name`, and
 | `readonly: true` | No field. Say in the prompt that the brief is read-only, point it at `read`, `grep`, `glob`, and read-only `bash`, then check `git status` afterward. |
 | `readonly: false` | Omit; the child has normal tools. |
 | `run_in_background: true` | Omit. Every DSH subagent runs asynchronously; its completion notice arrives as a new turn. |
-| `environment: "cloud"` | No cloud agents. Create a worktree with `git worktree add <path> <ref>` through `bash`, instruct the child to operate only with absolute paths inside `<path>` and `bash(workdir="<path>")`, and remove the worktree at the end. When the parent itself works in an isolated worktree, use `enter_worktree` and `exit_worktree` so children inherit that directory. |
-| `environment: "local"` | Omit. Children inherit the parent session's working directory. When a child needs a separate worktree, create one with `git worktree add <path> <ref>` and instruct the child to use absolute paths inside `<path>` and `bash(workdir="<path>")`. |
+| `environment: "cloud"` | No cloud agents. For a worker worktree, use the worktree rules in `skills/poteto-mode/SKILL.md`. When the parent itself works in an isolated worktree, enter it per the same rules. |
+| `environment: "local"` | Omit. Children inherit the parent session's working directory. When a child needs a separate worktree, see the worktree rules in `skills/poteto-mode/SKILL.md`. |
 | `cloud_base_branch` | Tell the child to fetch and check out that branch inside its worktree. |
 | `resume` | `send_message` to the named child, only while it is active or after it settles if its backend supports continuation. |
 | `file_attachments` | List the paths in the prompt. |
@@ -52,6 +52,8 @@ DSH's `subagent` tool accepts only `description`, `prompt`, optional `name`, and
 Start independent delegations together in one assistant message. Do not poll for results: end the turn and let a completion notice start the next one.
 
 DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent). Nested subagent calls fail. Multi-layer playbooks such as `skills/poteto-mode/playbooks/autopilot-full.md` use flat root-led orchestration. The root lead spawns workers, reviewers, and fixers directly, sequentially or in parallel.
+
+The root session's own working directory is its write boundary under `workspace-write`, together with `/tmp`. See the worktree rules in `skills/poteto-mode/SKILL.md` and `skills/poteto-mode/playbooks/opening-a-pr.md`.
 
 ## Models and role routes
 

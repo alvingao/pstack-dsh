@@ -133,7 +133,7 @@ A counterexample in model terms convinces you. The PM or designer who owns the b
 /poteto-mode open the pr. small ordered commits, evidence in the description.
 ```
 
-The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) works from a worktree, rebases the work into small landable commits, and splits cleanup across [`/deslop`](../../skills/deslop/SKILL.md) for code diffs, [`/no-comments`](../../skills/no-comments/SKILL.md) for comments, and [`/unslop`](../../skills/unslop/SKILL.md) for prose. For non-trivial PRs, it then runs a flat root-led pre-PR adversarial review-fix loop (blinded `interrogate reviewers` seats plus a fresh fixer on verified `P0` or `P1` findings, bounded to 2 to 3 rounds), writes a one-minute briefing as the body, and opens the PR ready. Stacked follow-ups beat a growing branch.
+The [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) works from a worktree, rebases the work into small landable commits, and splits cleanup across [`/deslop`](../../skills/deslop/SKILL.md) for code diffs, [`/no-comments`](../../skills/no-comments/SKILL.md) for comments, and [`/unslop`](../../skills/unslop/SKILL.md) for prose. For non-trivial PRs, it then runs a flat root-led pre-PR adversarial review-fix loop (blinded `interrogate reviewers` seats plus a fresh fixer on verified `P0` or `P1` findings, bounded to 2 to 3 rounds), writes a one-minute briefing as the body, and opens the PR ready. See the [Opening a PR playbook](../../skills/poteto-mode/playbooks/opening-a-pr.md) for the lead role, the `P2` and `Nit` rule, and the final verification pass. Stacked follow-ups beat a growing branch.
 
 ## Drive the PR to merge-ready with Babysit
 
@@ -143,7 +143,7 @@ An open PR starts collecting blockers immediately. Checks fail, reviewers commen
 /poteto-mode babysit this pr. get it green.
 ```
 
-Babysit watches the PR, with a bundled watcher on GitHub or the Origin CLI when it's available, and takes blockers in order: conflicts, then review threads, then CI. It never rebases or force-pushes. A conflict or a stale base comes back to you with the branch that needs the rebase. The comment triage is skeptical, because humans and bots file real catches and noise in the same list. A real finding gets a fix, and noise gets dismissed with the disproof posted on the thread. When all you want is status, ask smaller and Babysit answers without starting the loop:
+Babysit watches the PR, with a bundled watcher on GitHub or the Origin CLI when it's available, and takes blockers in order: conflicts, then review threads, then CI. It never rebases or force-pushes. A conflict or a stale base comes back to you with the branch that needs the rebase. The comment triage is skeptical, because humans and bots file real catches and noise in the same list. A real finding gets a fix from a fresh fixer, and noise gets dismissed with the disproof posted on the thread. When all you want is status, ask smaller and Babysit answers without starting the loop:
 
 ```text
 /poteto-mode check on pr 123. anything outstanding?
