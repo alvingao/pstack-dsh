@@ -104,6 +104,8 @@ test('malformed files report an error and no config', t => {
   const cases = [
     '{not json',
     '[]',
+    '{}',
+    '{"version":1,"budget":"large"}',
     '{"profiles":"x"}',
     '{"routes":5}',
     '{"profiles":{"a":"x"}}',

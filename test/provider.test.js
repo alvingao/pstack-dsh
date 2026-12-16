@@ -129,8 +129,31 @@ test('version 1 reads as the default profile', t => {
   assert.match(renderRoutes(file), /Active profile: `default`\./)
 })
 
-test('a non-numeric version still reads as the version-1 default profile', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'pstack-loose-routes-'))
+test('a version 1 shape without a routes object stays unreadable', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-v1-empty-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'pstack-models.json')
+  for (const text of ['{}', '{"version":1,"budget":"large"}']) {
+    writeFileSync(file, text)
+    assert.equal(readRoutes(file), undefined, text)
+    assert.match(renderRoutes(file), /No readable/, text)
+  }
+})
+
+test('an empty version 1 routes object still reads as the default profile', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-v1-blank-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'pstack-models.json')
+  writeFileSync(file, '{"version":1,"routes":{}}')
+  assert.deepEqual(readRoutes(file), {
+    version: 2,
+    activeProfile: 'default',
+    profiles: { default: { routes: {} } },
+  })
+  assert.match(renderRoutes(file), /Active profile: `default`\./)
+})
+
+test('a non-numeric version still reads as the version-1 default profile', t => {  const directory = mkdtempSync(join(tmpdir(), 'pstack-loose-routes-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = join(directory, 'pstack-models.json')
   writeFileSync(file, JSON.stringify({
