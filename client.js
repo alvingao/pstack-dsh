@@ -601,6 +601,9 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (id !== sequence.current) return
           setLoadError(error)
+          // A keep-draft refresh promised to keep the draft without a confirm:
+          // keep the picked selection too, and let the error stay visible.
+          if (keep) return
           if (loadedQuery.current !== null) {
             const previous = loadedQuery.current
             setScope(previous.scope)
