@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import test from 'node:test'
@@ -601,4 +601,24 @@ test('owner boundary - falls back to the header lineage when the live tree has n
     { id: 'w2', cwd: main, header: { origin: 'subagent', parentSession: 'lead' } },
   ], { repository: main, roots: { w1: 'lead', w2: 'lead' } })
   allow(worktreeEntryDenial(enter(agents.get('w2'), 'one'), services))
+})
+
+test('git command - allows a free target when the worktree listing exceeds the default buffer', t => {
+  if (process.platform === 'win32') {
+    t.skip('the fake git executable is a POSIX shell script')
+    return
+  }
+  const { main } = repository(t, 'pstack-parity-large-listing-')
+  const fake = join(tempDir(t, 'pstack-parity-fake-git-'), 'git')
+  writeFileSync(fake, [
+    '#!/bin/sh',
+    'if [ "$3" = "rev-parse" ]; then printf "%s\\n" "$2"; exit 0; fi',
+    'head -c 1100000 /dev/zero | tr "\\0" "x"',
+    'exit 0',
+  ].join('\n'))
+  chmodSync(fake, 0o755)
+  const { agents, services } = runtime([
+    { id: 'caller', cwd: main },
+  ], { repository: main, worktrees: { directory: DEFAULT_POOL, gitCommand: fake } })
+  allow(worktreeEntryDenial(enter(agents.get('caller'), 'one'), services))
 })
