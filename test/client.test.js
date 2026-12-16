@@ -1318,6 +1318,104 @@ test('a vanished project keeps the user-scope draft through the redirect', async
   page.unmount()
 })
 
+function registryLoopFetch({ disk, puts, requests }) {
+  const projectOld = '/proj-old'
+  const projectNew = '/proj-new'
+  const fileOld = `${projectOld}/.dsh/pstack-models.json`
+  let registry = [{ path: projectOld, title: 'old' }, { path: projectNew, title: 'new' }]
+  const doc = () => ({
+    scope: 'project', path: fileOld, exists: true, config: disk(), sourceVersion: 2, error: null,
+    envOverride: null, effective: { scope: 'project', path: fileOld }, shadowedBy: null,
+    projects: registry, selectionEnabled: true, routes: [CATALOG_ROUTE],
+  })
+  return {
+    projectOld,
+    projectNew,
+    fileOld,
+    dropOld: () => { registry = [{ path: projectNew, title: 'new' }] },
+    impl: async (url, init = {}) => {
+      requests.push(`${init.method ?? 'GET'} ${url}`)
+      if (requests.length > 25) return new Promise(() => {})
+      if ((init.method ?? 'GET') === 'PUT') {
+        const body = JSON.parse(init.body)
+        puts.push(body)
+        return { ok: true, status: 200, json: async () => ({ path: fileOld, config: body.config }) }
+      }
+      const params = new URL(url, 'http://x').searchParams
+      if (params.get('scope') === 'project') {
+        if (params.get('project') === projectNew) {
+          return { ok: false, status: 400, json: async () => ({ error: { code: 'INVALID_PROJECT', message: 'project must be an existing directory' } }) }
+        }
+        return { ok: true, status: 200, json: async () => doc() }
+      }
+      return { ok: true, status: 200, json: async () => ({ ...doc(), scope: 'user', path: '/home/.dsh/pstack-models.json', exists: false, config: null, sourceVersion: null }) }
+    },
+  }
+}
+
+test('a failed load after a reconcile settles on the loaded file instead of looping', async () => {
+  const requests = []
+  const fetch = registryLoopFetch({
+    disk: () => ({ version: 2, activeProfile: 'old', profiles: { old: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } } }),
+    puts: [],
+    requests,
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  assert.equal(pagePath(page), fetch.fileOld, 'the page opens on the old project')
+  const loaded = requests.length
+
+  fetch.dropOld()
+  reloadButton(page).props.onClick()
+  await page.settle()
+  const afterFailure = requests.length
+  await page.settle()
+  assert.equal(requests.length, afterFailure, 'the failed load is the last request')
+  assert.equal(afterFailure - loaded, 2, 'the reload tries the old pick, then the reconciled new pick, once each')
+  assert.ok(requests[afterFailure - 2].endsWith(`project=${encodeURIComponent(fetch.projectOld)}`), 'the reload starts at the picked old project')
+  assert.ok(requests[afterFailure - 1].endsWith(`project=${encodeURIComponent(fetch.projectNew)}`), 'the reconcile tries the new project once')
+
+  assert.equal(projectSelect(page).props.value, fetch.projectOld, 'the settle keeps the loaded project selected')
+  assert.equal(pagePath(page), fetch.fileOld, 'the footer keeps the loaded file')
+  assert.deepEqual(profileNames(page), ['old'], 'the page keeps the loaded file content')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-statusError'))[0],
+    'the failed load leaves a visible error',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.props.className === 'pstack-models-status').length,
+    0,
+    'the page does not stay at loading',
+  )
+  page.unmount()
+})
+
+test('the state settled after the loop saves into the loaded file only', async () => {
+  const requests = []
+  const puts = []
+  const configOld = { version: 2, activeProfile: 'old', profiles: { old: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } } }
+  let disk = plain(configOld)
+  const fetch = registryLoopFetch({ disk: () => disk, puts, requests })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  fetch.dropOld()
+  reloadButton(page).props.onClick()
+  await page.settle()
+  assert.equal(projectSelect(page).props.value, fetch.projectOld, 'the settle keeps the loaded project selected')
+
+  editEffort(page, 'low')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['saveConfirm'], 'only the save asks anything')
+  assert.equal(puts.length, 1, 'one save leaves the page')
+  assert.equal(puts[0].scope, 'project')
+  assert.equal(puts[0].project, fetch.projectOld, 'the save writes the loaded project, not the failed pick')
+  assert.equal(puts[0].config.profiles.old.routes['bug-fix'].reasoning_effort, 'low', 'the save writes the page draft')
+  page.unmount()
+})
+
 function projectFileFetch({ config, routes = [CATALOG_ROUTE] } = {}) {
   const requests = []
   let disk = config
