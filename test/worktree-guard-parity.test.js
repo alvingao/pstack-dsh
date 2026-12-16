@@ -39,7 +39,7 @@ function repository(t, prefix, { root = 'main', worktrees = [] } = {}) {
   return { main, pool }
 }
 
-function runtime(entries, { repository: repositoryRoot, worktrees } = {}) {
+function runtime(entries, { repository: repositoryRoot, worktrees, roots } = {}) {
   const defaultDirectory = repositoryRoot
   const directories = new Map()
   const agents = entries.map(entry => {
@@ -48,17 +48,24 @@ function runtime(entries, { repository: repositoryRoot, worktrees } = {}) {
     return { id: entry.id, session }
   })
   const byId = new Map(agents.map(agent => [agent.id, agent]))
-  return {
-    agents: byId,
-    services: {
-      agents: { list: () => agents },
-      workingDirectory: {
-        get: session => directories.get(session) ?? defaultDirectory,
-        defaultDirectory,
-      },
-      worktrees: { config: worktrees ?? { directory: DEFAULT_POOL, gitCommand: 'git' } },
+  const services = {
+    agents: { list: () => agents },
+    workingDirectory: {
+      get: session => directories.get(session) ?? defaultDirectory,
+      defaultDirectory,
     },
+    worktrees: { config: worktrees ?? { directory: DEFAULT_POOL, gitCommand: 'git' } },
   }
+  if (roots !== undefined) {
+    services.subagents = {
+      rootOf(agent) {
+        const root = byId.get(roots[agent.id])
+        if (root === undefined) throw new Error('agent has no active runtime owner')
+        return root
+      },
+    }
+  }
+  return { agents: byId, services }
 }
 
 function enter(agent, name, { from, callId } = {}) {
@@ -548,4 +555,50 @@ test('create aliases - merges a dangling symlink alias into the reservation of a
   ], { repository: main })
   allow(worktreeEntryDenial(enter(agents.get('lead-a'), 'one', { callId: 'a' }), services))
   refuse(worktreeEntryDenial(enter(agents.get('lead-b'), 'alias', { callId: 'b' }), services), 'alias', 'lead-a')
+})
+
+test('owner boundary - allows the lead to enter while a live descendant through an offline intermediate holds the checkout', t => {
+  const { main, pool } = repository(t, 'pstack-parity-live-tree-occupancy-', {
+    worktrees: [['one', join(DEFAULT_POOL, 'one')]],
+  })
+  const { agents, services } = runtime([
+    { id: 'lead', cwd: main },
+    { id: 'worker', cwd: pool.get('one'), header: { origin: 'subagent', parentSession: 'mid' } },
+  ], { repository: main, roots: { lead: 'lead', worker: 'lead' } })
+  allow(worktreeEntryDenial(enter(agents.get('lead'), 'one'), services))
+})
+
+test('owner boundary - allows a live descendant through an offline intermediate to enter while its lead holds the reservation', t => {
+  const { main } = repository(t, 'pstack-parity-live-tree-reservation-', {
+    worktrees: [['one', join(DEFAULT_POOL, 'one')]],
+  })
+  const { agents, services } = runtime([
+    { id: 'lead', cwd: main },
+    { id: 'worker', cwd: main, header: { origin: 'subagent', parentSession: 'mid' } },
+  ], { repository: main, roots: { lead: 'lead', worker: 'lead' } })
+  allow(worktreeEntryDenial(enter(agents.get('lead'), 'one', { callId: 'call-l' }), services))
+  allow(worktreeEntryDenial(enter(agents.get('worker'), 'one', { callId: 'call-w' }), services))
+})
+
+test('owner boundary - refuses an independent session while a live descendant through an offline intermediate holds the checkout', t => {
+  const { main, pool } = repository(t, 'pstack-parity-live-tree-independent-', {
+    worktrees: [['one', join(DEFAULT_POOL, 'one')]],
+  })
+  const { agents, services } = runtime([
+    { id: 'lead', cwd: main },
+    { id: 'worker', cwd: pool.get('one'), header: { origin: 'subagent', parentSession: 'mid' } },
+    { id: 'other', cwd: main },
+  ], { repository: main, roots: { lead: 'lead', worker: 'lead', other: 'other' } })
+  refuse(worktreeEntryDenial(enter(agents.get('other'), 'one'), services), 'one', 'worker')
+})
+
+test('owner boundary - falls back to the header lineage when the live tree has no root', t => {
+  const { main, pool } = repository(t, 'pstack-parity-live-tree-fallback-', {
+    worktrees: [['one', join(DEFAULT_POOL, 'one')]],
+  })
+  const { agents, services } = runtime([
+    { id: 'w1', cwd: pool.get('one'), header: { origin: 'subagent', parentSession: 'lead' } },
+    { id: 'w2', cwd: main, header: { origin: 'subagent', parentSession: 'lead' } },
+  ], { repository: main, roots: { w1: 'lead', w2: 'lead' } })
+  allow(worktreeEntryDenial(enter(agents.get('w2'), 'one'), services))
 })
