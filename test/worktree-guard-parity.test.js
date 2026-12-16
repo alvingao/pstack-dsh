@@ -622,3 +622,18 @@ test('git command - allows a free target when the worktree listing exceeds the d
   ], { repository: main, worktrees: { directory: DEFAULT_POOL, gitCommand: fake } })
   allow(worktreeEntryDenial(enter(agents.get('caller'), 'one'), services))
 })
+
+test('git command - ignores an inherited GIT_DIR and refuses an occupied worktree', t => {
+  const { main, pool } = repository(t, 'pstack-parity-git-env-', {
+    worktrees: [['one', join(DEFAULT_POOL, 'one')]],
+  })
+  const other = repository(t, 'pstack-parity-git-env-other-')
+  const sub = join(main, 'sub')
+  mkdirSync(sub)
+  const { agents, services } = runtime([
+    { id: 'caller', cwd: sub },
+    { id: 'holder', cwd: pool.get('one') },
+  ], { repository: main })
+  const denial = withEnv({ GIT_DIR: join(other.main, '.git') }, () => worktreeEntryDenial(enter(agents.get('caller'), 'one'), services))
+  refuse(denial, 'one', 'holder')
+})
