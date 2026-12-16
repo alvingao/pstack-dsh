@@ -409,24 +409,22 @@ test('client role constants stay in parity with the format module', () => {
   assert.deepEqual(plain(module.helpers.SEAT_LIMITS), SEAT_LIMITS)
 })
 
-test('a profile switch resets the draft to the loaded config after a confirm', () => {
+test('a profile switch keeps every profile edit and changes the active profile', () => {
   const { module } = loadClient()
   const { withSwitchedProfile } = module.helpers
-  const base = {
-    version: 2,
-    activeProfile: 'a',
-    profiles: { a: { routes: { 'bug-fix': 'inherit-parent' } }, b: { routes: {} } },
-  }
-  const frozen = plain(base)
   const draft = {
     version: 2,
     activeProfile: 'a',
-    profiles: { a: { routes: { 'bug-fix': { provider: 'p', model: 'm' } } }, b: { routes: {} } },
+    profiles: {
+      a: { routes: { 'bug-fix': { provider: 'p', model: 'm' } } },
+      b: { routes: { 'bug-fix': 'inherit-parent' } },
+    },
   }
-  const switched = withSwitchedProfile(draft, base, 'b')
+  const frozen = plain(draft)
+  const switched = withSwitchedProfile(draft, 'b')
   assert.equal(switched.activeProfile, 'b', 'the chosen profile becomes active')
-  assert.deepEqual(plain(switched), { ...plain(base), activeProfile: 'b' }, 'the draft edits vanish')
-  assert.deepEqual(plain(base), frozen, 'the loaded config is not mutated')
+  assert.deepEqual(plain(switched.profiles), plain(draft.profiles), 'every profile keeps its edits')
+  assert.deepEqual(plain(draft), frozen, 'the draft is not mutated')
 })
 
 test('one editors fieldset disables every editing control while a save runs', () => {
@@ -788,6 +786,134 @@ test('a failed keep-draft refresh keeps the draft, the selection, and the error'
     findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0].props.value,
     '/gone',
     'the page keeps the picked project instead of reverting',
+  )
+  page.unmount()
+})
+
+/** One fetch that serves one project file and records every request. */
+function projectFileFetch({ config, routes = [CATALOG_ROUTE] } = {}) {
+  const requests = []
+  let disk = config
+  const document = () => ({
+    scope: 'project',
+    path: '/proj/.dsh/pstack-models.json',
+    exists: true,
+    config: disk,
+    sourceVersion: 2,
+    error: null,
+    envOverride: null,
+    effective: { scope: 'project', path: '/proj/.dsh/pstack-models.json' },
+    shadowedBy: null,
+    projects: [{ path: '/proj', title: 'proj' }],
+    selectionEnabled: true,
+    routes,
+  })
+  return {
+    requests,
+    impl: async (url, init = {}) => {
+      requests.push(`${init.method ?? 'GET'} ${url}`)
+      if ((init.method ?? 'GET') === 'PUT') {
+        disk = JSON.parse(init.body).config
+        return { ok: true, status: 200, json: async () => ({ path: '/proj/.dsh/pstack-models.json', config: disk }) }
+      }
+      return { ok: true, status: 200, json: async () => document() }
+    },
+    disk: () => disk,
+  }
+}
+
+function saveButton(page) {
+  return findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'save')[0]
+}
+
+function clickProfile(page, name) {
+  findElements(page.tree(), node => node.type === 'button'
+    && node.children.some(child => typeof child === 'object' && String(child.props.className ?? '').includes('pstack-models-profileName') && child.children.join('') === name))[0]
+    ?.props.onClick()
+}
+
+function profileNames(page) {
+  return findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-profileName'))
+    .map(node => node.children.join(''))
+}
+
+function providerSelect(page, role) {
+  return selectByLabel(page.tree(), `${role}: providerColumn`)
+}
+
+test('a file with two invalid profiles can be repaired and saved', async () => {
+  const stale = { provider: 'old-vendor', model: 'gone-model', reasoning_effort: 'high' }
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'a', profiles: { a: { routes: { 'bug-fix': stale } }, b: { routes: { 'bug-fix': stale } } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  assert.equal(saveButton(page).props.disabled, true, 'the hidden invalid profile blocks the save')
+  choose(providerSelect(page, 'bug-fix'), 'inherit-parent')
+  await page.settle()
+  assert.equal(saveButton(page).props.disabled, true, 'the other invalid profile still blocks the save')
+
+  clickProfile(page, 'b')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls.filter(message => message.includes('Confirm')), ['profileSwitchConfirm'], 'the switch warns about unsaved changes')
+  assert.equal(providerSelect(page, 'bug-fix').props.value, 'old-vendor', 'profile b still holds its invalid route')
+  choose(providerSelect(page, 'bug-fix'), 'inherit-parent')
+  await page.settle()
+  assert.equal(saveButton(page).props.disabled, false, 'both profiles repaired: the save opens')
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 1, 'one save leaves the page')
+  assert.deepEqual(fetch.disk().profiles, {
+    a: { routes: { 'bug-fix': 'inherit-parent' } },
+    b: { routes: { 'bug-fix': 'inherit-parent' } },
+  }, 'both repairs reach the file')
+  page.unmount()
+})
+
+test('profile switches keep new profiles and edits across the whole draft', async () => {
+  const fetch = projectFileFetch({
+    config: {
+      version: 2,
+      activeProfile: 'large',
+      profiles: {
+        large: { routes: { 'bug-fix': 'inherit-parent' } },
+        fast: { routes: { 'bug-fix': 'inherit-parent' } },
+      },
+    },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'cheap' } })
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'newProfile')[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(profileNames(page), ['large', 'fast', 'cheap'], 'the new profile exists in the draft')
+
+  clickProfile(page, 'fast')
+  await page.settle()
+  assert.deepEqual(profileNames(page), ['large', 'fast', 'cheap'], 'the switch keeps the new profile')
+
+  clickProfile(page, 'large')
+  await page.settle()
+  choose(providerSelect(page, 'bug-fix'), 'p')
+  await page.settle()
+  clickProfile(page, 'fast')
+  await page.settle()
+  choose(providerSelect(page, 'bug-fix'), 'p')
+  await page.settle()
+  clickProfile(page, 'large')
+  await page.settle()
+  assert.equal(providerSelect(page, 'bug-fix').props.value, 'p', 'the edit on large survived both switches')
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 1)
+  assert.deepEqual(
+    Object.keys(fetch.disk().profiles).sort(),
+    ['cheap', 'fast', 'large'],
+    'the save writes every profile, including the new one',
   )
   page.unmount()
 })
