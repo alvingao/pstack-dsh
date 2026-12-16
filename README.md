@@ -84,6 +84,8 @@ DSH authorizes child routes per session. To let pstack use GLM, a gateway, or an
 
 The route file is version 2. It holds named profiles; each profile carries its own `budget` and `routes`, and one profile is `activeProfile`. Open the **Configure** page on the **Plugins → pstack** row to edit profiles, switch the active profile, or change routes without a conversation. `/setup-pstack` writes the same file.
 
+The Configure page keeps an unsaved draft in the browser tab's `sessionStorage`, keyed by the file path. Return to the same file in that tab and the draft is offered back. Close the tab and the draft is gone.
+
 With model selection off, only the session's current route is available. Setup then uses that route for every role, repeats panel seats, and says that vendor diversity is reduced. With one route you still get useful effort routing: code and judgment can run at `high` or `max` while exploration runs at `low`.
 
 ## Commands

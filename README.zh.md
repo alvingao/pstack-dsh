@@ -86,6 +86,8 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 
 路由文件是版本 2 格式：它保存多个命名 profile，每个 profile 有自己的 `budget` 和 `routes`，其中一个 profile 是 `activeProfile`。打开 **Plugins → pstack** 行的 **Configure** 页面，可以不经对话直接编辑 profile、切换激活的 profile 或修改路由。`/setup-pstack` 写入的是同一个文件。
 
+Configure 页面会把未保存的草稿保存在浏览器标签页的 `sessionStorage` 中，按文件路径区分。在同一标签页里再次打开同一文件时，草稿会被恢复。关闭标签页后草稿消失。
+
 ## 命令
 
 | 命令 | 作用 |
