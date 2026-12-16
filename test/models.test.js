@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { handleModelsApi } from '../lib/models-api.js'
 import {
@@ -193,6 +193,41 @@ test('writeConfig writes atomically and leaves a valid file', t => {
   assert.deepEqual(read.config, config)
   assert.deepEqual(readdirSync(dirname(path)), ['pstack-models.json'], 'no temp files remain')
   assert.ok(readFileSync(path, 'utf8').endsWith('\n'))
+})
+
+test('writeConfig updates an existing file and keeps its mode', t => {
+  const directory = tempDir('pstack-write-mode-')
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const path = writeTempFile(directory, serializeConfig(EMPTY_CONFIG))
+  chmodSync(path, 0o600)
+  const config = { version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': ROUTE } } } }
+  writeConfig(path, config)
+  assert.deepEqual(readConfig(path).config, config, 'the existing file holds the new content')
+  assert.equal(statSync(path).mode & 0o777, 0o600, 'the existing mode stays')
+  assert.deepEqual(readdirSync(directory), ['pstack-models.json'], 'no temp files remain')
+})
+
+test('writeConfig follows a symlink and updates its real target', t => {
+  const directory = tempDir('pstack-write-link-')
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const targetDirectory = join(directory, 'dotfiles')
+  mkdirSync(targetDirectory)
+  const target = join(targetDirectory, 'pstack-models.json')
+  writeFileSync(target, v1Text({ 'bug-fix': INHERIT_PARENT }, 'small'), { mode: 0o600 })
+  const linkDirectory = join(directory, 'home', '.dsh')
+  mkdirSync(linkDirectory, { recursive: true })
+  const link = join(linkDirectory, 'pstack-models.json')
+  symlinkSync(relative(linkDirectory, target), link)
+  const config = { version: 2, activeProfile: 'default', profiles: { default: { budget: 'large', routes: { 'bug-fix': ROUTE } } } }
+
+  writeConfig(link, config)
+
+  assert.ok(lstatSync(link).isSymbolicLink(), 'the link stays a symlink')
+  assert.equal(readConfig(target).sourceVersion, 2, 'the real target holds the new content')
+  assert.deepEqual(readConfig(target).config, config, 'the target is no longer stale')
+  assert.equal(statSync(target).mode & 0o777, 0o600, 'the target mode stays')
+  assert.deepEqual(readdirSync(linkDirectory), ['pstack-models.json'], 'the link directory keeps only the link')
+  assert.deepEqual(readdirSync(targetDirectory), ['pstack-models.json'], 'no temp files remain')
 })
 
 test('validateConfig rejects an unauthorized route', () => {
