@@ -294,18 +294,24 @@ window.__ModuleLoader__.load({
       return body
     }
 
-    async function fetchModels(scope, project) {
+    async function fetchModels(scope, project, session) {
       const params = new URLSearchParams({ scope })
       if (project !== null && project !== undefined) params.set('project', project)
+      if (session !== null && session !== undefined) params.set('session', session)
       const response = await fetch(`${API_BASE}?${params}`, { cache: 'no-store' })
       return readResponse(response)
     }
 
-    async function putModels(scope, project, config) {
+    async function putModels(scope, project, session, config) {
       const response = await fetch(API_BASE, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ scope, project: scope === 'project' ? project : undefined, config }),
+        body: JSON.stringify({
+          scope,
+          project: scope === 'project' ? project : undefined,
+          session: session ?? undefined,
+          config,
+        }),
       })
       return readResponse(response)
     }
@@ -520,13 +526,22 @@ window.__ModuleLoader__.load({
 .pstack-models-srOnly{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
 `
 
-    function ModelsPage(props) {
-      const { t, view } = props
-      if (view === 'summary') return t('summary')
-      return h(ModelsForm, { t })
+    /** The session the main view retains, or null; the host's global seat reports it. */
+    function selectMainViewSession(state) {
+      for (const session of Object.values(state?.byId ?? {})) {
+        if ((session?.retainedBy?.mainView ?? 0) > 0 && typeof session?.id === 'string') return session.id
+      }
+      return null
     }
 
-    function ModelsForm({ t }) {
+    function ModelsPage(props) {
+      const { t, view, useSessions } = props
+      const sessionId = typeof useSessions === 'function' ? useSessions(selectMainViewSession) : null
+      if (view === 'summary') return t('summary')
+      return h(ModelsForm, { t, sessionId })
+    }
+
+    function ModelsForm({ t, sessionId }) {
       const [scope, setScope] = useState('user')
       const [project, setProject] = useState(null)
       const [data, setData] = useState(null)
@@ -577,7 +592,7 @@ window.__ModuleLoader__.load({
         setLoading(true)
         setLoadError(null)
         try {
-          const body = await fetchModels(scope, project)
+          const body = await fetchModels(scope, project, sessionId)
           if (id !== sequence.current) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
@@ -614,7 +629,7 @@ window.__ModuleLoader__.load({
         } finally {
           if (id === sequence.current) setLoading(false)
         }
-      }, [scope, project])
+      }, [scope, project, sessionId])
 
       useEffect(() => { void refresh() }, [refresh])
 
@@ -766,7 +781,7 @@ window.__ModuleLoader__.load({
         if (data?.exists === true && !window.confirm(t('saveConfirm'))) return
         setSaveState({ kind: 'saving' })
         try {
-          const body = await putModels(scope, project, draft)
+          const body = await putModels(scope, project, sessionId, draft)
           const config = body?.config ?? clone(draft)
           setData(previous => previous === null
             ? previous

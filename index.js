@@ -84,12 +84,29 @@ function listWorkspaces(ctx) {
   }
 }
 
+/**
+ * The route one live session holds, read from `ctx.agents` the same way
+ * `list_subagent_models` reads the calling agent.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {string | undefined} session - the session id the request names.
+ */
+function sessionRouteOf(ctx, session) {
+  if (typeof session !== 'string' || session === '') return undefined
+  const agents = optionalService(ctx, 'agents')
+  if (typeof agents?.get !== 'function') return undefined
+  try {
+    return agents.get(session)?.model?.current?.() ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** The models API dependencies, resolved from the scoped context. */
 function createModelsDeps(ctx) {
   return {
     readConfig,
     writeConfig,
-    catalog: () => authorizedCatalog(ctx),
+    catalog: session => authorizedCatalog(ctx, { sessionRoute: sessionRouteOf(ctx, session) }),
     projects: () => listWorkspaces(ctx),
     envOverride: () => process.env.PSTACK_DSH_ROUTES || null,
     projectFile: project => workspaceRoutesFile(project),
