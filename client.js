@@ -847,11 +847,29 @@ window.__ModuleLoader__.load({
         setDraft(removeSeat(draft, role, row.seatIndex))
       }
 
+      /**
+       * True when the target file is on disk now. The GET document reports
+       * `exists`, so the save asks the same contract it loaded from instead
+       * of trusting the flag the last GET cached: another tool can create or
+       * delete the file while this page is open.
+       */
+      async function fileExistsNow() {
+        try {
+          const body = await fetchModels(scope, project, sessionId)
+          return body?.exists === true
+        } catch {
+          return data?.exists === true
+        }
+      }
+
       async function onSave() {
         if (saveDisabled) return
-        if (data?.exists === true && !window.confirm(t('saveConfirm'))) return
         setSaveState({ kind: 'saving' })
         try {
+          if (await fileExistsNow() && !window.confirm(t('saveConfirm'))) {
+            setSaveState(null)
+            return
+          }
           const body = await putModels(scope, project, sessionId, draft)
           const config = body?.config ?? clone(draft)
           setData(previous => previous === null
