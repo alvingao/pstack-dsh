@@ -12,7 +12,7 @@ import vm from 'node:vm'
 
 const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
 
-/** One DOM-shaped node: enough `closest`/`contains` for the page's leave guard. */
+/** One DOM-shaped node: enough `closest`/`contains` for the page's host layout. */
 export class FakeNode {
   constructor(name, attributes = {}) {
     this.name = name
@@ -47,6 +47,31 @@ export class FakeNode {
   }
 }
 
+/** An in-memory Storage double a test can share across mounts. */
+export function createSessionStorage() {
+  const items = new Map()
+  return {
+    get length() {
+      return items.size
+    },
+    key(index) {
+      return [...items.keys()][index] ?? null
+    },
+    getItem(key) {
+      return items.has(key) ? items.get(key) : null
+    },
+    setItem(key, value) {
+      items.set(String(key), String(value))
+    },
+    removeItem(key) {
+      items.delete(String(key))
+    },
+    clear() {
+      items.clear()
+    },
+  }
+}
+
 function arrayEqual(a, b) {
   return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]))
 }
@@ -58,6 +83,8 @@ function arrayEqual(a, b) {
 export function mountModelsPage(stubs = {}) {
   const confirmCalls = []
   const documentListeners = new Map()
+  const windowListeners = new Map()
+  const sessionStorage = stubs.sessionStorage ?? createSessionStorage()
   const document = {
     addEventListener(type, listener) {
       documentListeners.set(type, listener)
@@ -71,8 +98,13 @@ export function mountModelsPage(stubs = {}) {
       confirmCalls.push(message)
       return stubs.confirm ? stubs.confirm(message) : true
     },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, listener) {
+      windowListeners.set(type, listener)
+    },
+    removeEventListener(type) {
+      windowListeners.delete(type)
+    },
+    sessionStorage,
   }
   const sandboxWindow = { __ModuleLoader__: { load: definition => { loads.push(definition) } }, ...window }
   const loads = []
@@ -240,6 +272,8 @@ export function mountModelsPage(stubs = {}) {
     module,
     confirmCalls,
     documentListeners,
+    windowListeners,
+    sessionStorage,
     settle,
     tree: () => tree,
     unmount() {

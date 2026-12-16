@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { ROLE_ORDER, SEAT_LIMITS } from '../lib/models.js'
-import { FakeNode, mountModelsPage, selectByLabel, choose } from './helpers/models-page.js'
+import { FakeNode, mountModelsPage, selectByLabel, choose, createSessionStorage } from './helpers/models-page.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
@@ -614,7 +614,7 @@ const USER_CONFIG = {
   profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
 }
 
-function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}) {
+function userFileFetch({ config = USER_CONFIG, projects = [], failProject, routes = [CATALOG_ROUTE] } = {}) {
   const requests = []
   const puts = []
   let disk = config
@@ -630,7 +630,7 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}
     shadowedBy: null,
     projects,
     selectionEnabled: true,
-    routes: [CATALOG_ROUTE],
+    routes,
   })
   return {
     requests,
@@ -944,6 +944,292 @@ test('a session switch with no host click keeps the dirty draft', async () => {
     'the page still refreshes the catalog for the new session',
   )
   page.unmount()
+})
+
+const PROJECT_CONFIG = {
+  version: 2,
+  activeProfile: 'proj',
+  profiles: { proj: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
+}
+
+function editEffort(page, value) {
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), value)
+}
+
+function effortValue(page) {
+  return selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value
+}
+
+function restoreNotice(page) {
+  return findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-notice')
+    && node.children.join('') === 'draftRestored')[0]
+}
+
+function reloadButton(page) {
+  return findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'reload')[0]
+}
+
+test('a dirty draft survives an unmount with no click and restores on remount', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  page.unmount()
+  assert.equal(page.confirmCalls.length, 0, 'the unmount asks nothing')
+  assert.equal(storage.length, 1, 'the edit wrote one stored draft')
+
+  const next = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await next.settle()
+  assert.equal(effortValue(next), 'low', 'the stored draft is back')
+  assert.ok(restoreNotice(next), 'the restore notice is visible')
+  assert.ok(
+    findElements(next.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the restored draft is dirty',
+  )
+  assert.equal(next.confirmCalls.length, 0, 'the restore asks nothing')
+  next.unmount()
+})
+
+test('a different file path restores no draft and a stored draft waits for its path', async () => {
+  const storage = createSessionStorage()
+  const project = projectFileFetch({ config: PROJECT_CONFIG })
+  const first = mountModelsPage({ fetch: project.impl, confirm: () => true, sessionStorage: storage })
+  await first.settle()
+  editEffort(first, 'low')
+  await first.settle()
+  first.unmount()
+  assert.equal(storage.length, 1, 'the project path keeps one stored draft')
+
+  const fetch = userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  assert.equal(effortValue(page), 'high', 'the user file loads without the project draft')
+  assert.equal(restoreNotice(page), undefined, 'a draft for another path is not offered')
+  assert.equal(pagePath(page), '/home/.dsh/pstack-models.json', 'the page opens on the effective file, not the left scope')
+
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeProject')[0].props.onClick()
+  await page.settle()
+  assert.equal(pagePath(page), '/proj/.dsh/pstack-models.json', 'the stored draft is waited for its own path')
+  assert.equal(effortValue(page), 'low', 'the project path restores its own stored draft')
+  assert.ok(restoreNotice(page), 'the restore notice is visible')
+  page.unmount()
+})
+
+test('a different session id for the same path restores the draft', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const first = mountModelsPage({
+    fetch: fetch.impl, confirm: () => false, sessionStorage: storage, useSessions: () => 'session-a',
+  })
+  await first.settle()
+  editEffort(first, 'low')
+  await first.settle()
+  first.unmount()
+
+  const second = mountModelsPage({
+    fetch: fetch.impl, confirm: () => false, sessionStorage: storage, useSessions: () => 'session-b',
+  })
+  await second.settle()
+  assert.equal(effortValue(second), 'low', 'a draft made before the new session is back')
+  assert.ok(restoreNotice(second), 'the restore notice is visible')
+  assert.ok(
+    fetch.requests.some(request => request.includes('session=session-b')),
+    'the remount asks the new session for the catalog',
+  )
+  second.unmount()
+})
+
+test('a successful save clears the stored draft', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(storage.length, 0, 'the save removes the stored draft')
+
+  const next = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await next.settle()
+  assert.equal(effortValue(next), 'low', 'the saved value comes from the file')
+  assert.equal(restoreNotice(next), undefined, 'no draft is offered back after a save')
+  next.unmount()
+})
+
+test('a cancelled reload keeps the stored draft', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  reloadButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['reloadConfirm'], 'the reload asks before it discards')
+  assert.equal(effortValue(page), 'low', 'the cancel keeps the draft')
+  assert.equal(storage.length, 1, 'the cancel keeps the stored draft')
+  page.unmount()
+
+  const next = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await next.settle()
+  assert.equal(effortValue(next), 'low', 'the kept draft is offered back')
+  assert.ok(restoreNotice(next), 'the restore notice is visible')
+  next.unmount()
+})
+
+test('a confirmed reload clears the stored draft before the load', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  assert.equal(storage.length, 1, 'the edit wrote one stored draft')
+  reloadButton(page).props.onClick()
+  await page.settle()
+  assert.equal(effortValue(page), 'high', 'the reload returns the page to the file')
+  assert.equal(restoreNotice(page), undefined, 'the cleared draft does not restore over the reload')
+  assert.equal(storage.length, 0, 'the confirmed discard removes the stored draft')
+  page.unmount()
+})
+
+test('a confirmed scope change discards the old draft and another path restores its own', async () => {
+  const storage = createSessionStorage()
+  const project = projectFileFetch({ config: PROJECT_CONFIG })
+  const first = mountModelsPage({ fetch: project.impl, confirm: () => true, sessionStorage: storage })
+  await first.settle()
+  editEffort(first, 'low')
+  await first.settle()
+  first.unmount()
+
+  const fetch = userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  assert.equal(storage.length, 2, 'each path keeps its own stored draft')
+
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeProject')[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the scope switch asks before it discards')
+  assert.equal(pagePath(page), '/proj/.dsh/pstack-models.json', 'the project file is loaded')
+  assert.equal(effortValue(page), 'low', 'the project path restores its own stored draft')
+  assert.ok(restoreNotice(page), 'the restored draft shows the notice')
+  assert.equal(storage.length, 1, 'the discarded user draft is gone')
+
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeUser')[0].props.onClick()
+  await page.settle()
+  assert.equal(pagePath(page), '/home/.dsh/pstack-models.json')
+  assert.equal(effortValue(page), 'high', 'the user file reloads without its discarded draft')
+  assert.equal(restoreNotice(page), undefined, 'no notice for the discarded draft')
+  assert.equal(storage.length, 0, 'the confirmed switch back discards the project draft too')
+  page.unmount()
+})
+
+test('a clean draft does not restore', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  editEffort(page, 'high')
+  await page.settle()
+  assert.equal(storage.length, 0, 'a draft equal to the file is not kept')
+  page.unmount()
+
+  const next = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await next.settle()
+  assert.equal(effortValue(next), 'high', 'the file value loads')
+  assert.equal(restoreNotice(next), undefined, 'no notice for a clean draft')
+  next.unmount()
+})
+
+test('corrupted stored JSON is ignored and removed', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  page.unmount()
+
+  storage.setItem(storage.key(0), '{oops')
+  const broken = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await broken.settle()
+  assert.equal(effortValue(broken), 'high', 'the invalid value is ignored')
+  assert.equal(restoreNotice(broken), undefined, 'the invalid value shows no notice')
+  assert.equal(storage.length, 0, 'the invalid value is removed')
+  broken.unmount()
+
+  const seeded = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await seeded.settle()
+  editEffort(seeded, 'low')
+  await seeded.settle()
+  seeded.unmount()
+  storage.setItem(storage.key(0), JSON.stringify({ version: 99, config: USER_CONFIG }))
+  const unknown = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await unknown.settle()
+  assert.equal(effortValue(unknown), 'high', 'an unknown envelope version is ignored')
+  assert.equal(storage.length, 0, 'the unknown envelope is removed')
+  unknown.unmount()
+})
+
+test('a restored draft is validated against the current session catalog', async () => {
+  const storage = createSessionStorage()
+  const wide = userFileFetch({
+    routes: [
+      CATALOG_ROUTE,
+      { provider: 'q', providerName: 'Q', model: 'qm', modelName: 'QM', efforts: ['low'], defaultEffort: 'low' },
+    ],
+  })
+  const page = mountModelsPage({ fetch: wide.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  choose(providerSelect(page, 'bug-fix'), 'q')
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: modelColumn'), 'qm')
+  await page.settle()
+  page.unmount()
+
+  const narrow = userFileFetch()
+  const next = mountModelsPage({ fetch: narrow.impl, confirm: () => true, sessionStorage: storage })
+  await next.settle()
+  assert.equal(providerSelect(next, 'bug-fix').props.value, 'q', 'the restored draft keeps its route')
+  assert.equal(saveButton(next).props.disabled, true, 'an unauthorized restored route blocks the save')
+  assert.ok(
+    findElements(next.tree(), node => String(node.props.className ?? '').includes('pstack-models-tagError')
+      && node.children.join('') === 'invalidRoute')[0],
+    'the restored route is marked invalid',
+  )
+  next.unmount()
+})
+
+test('no document leave listener runs, even with a dirty draft', async () => {
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(page.documentListeners.has('click'), false, 'a clean draft installs no click listener')
+  assert.equal(page.windowListeners.has('beforeunload'), false, 'a clean draft installs no beforeunload listener')
+
+  editEffort(page, 'low')
+  await page.settle()
+  assert.equal(page.documentListeners.has('click'), false, 'a dirty draft installs no document click guard')
+  assert.equal(page.documentListeners.has('keydown'), false, 'a dirty draft installs no document keydown guard')
+  assert.equal(typeof page.windowListeners.get('beforeunload'), 'function', 'a dirty draft still warns on a tab close')
+
+  page.unmount()
+  assert.equal(page.windowListeners.has('beforeunload'), false, 'unmount removes the beforeunload listener')
+})
+
+test('the restore notice is localized in both dictionaries', () => {
+  const { module } = loadClient()
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.equal(dicts.en.draftRestored, 'An earlier draft of this file was restored.')
+  assert.equal(dicts.zh.draftRestored, '已恢复该文件的早期草稿。')
 })
 
 test('the page asks for the catalog of the session the main view retains', async () => {
