@@ -406,6 +406,42 @@ test('authorizedCatalog answers an empty catalog without the llm service', async
   assert.deepEqual(await authorizedCatalog(undefined), { selectionEnabled: false, routes: [] })
 })
 
+test('authorizedCatalog prefers the session route over the global default', async () => {
+  const ctx = {
+    get(name) {
+      if (name === 'subagentModelSelection') return { allowedRoutes: () => undefined }
+      if (name === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'p', model: 'global-default', reasoningEffort: 'high' }) }
+      }
+      if (name === 'llm') {
+        return {
+          listProviders: () => [{ id: 'p', name: 'P' }],
+          listModels: async () => [],
+          resolveModelInfo: async (provider, model) => ({
+            id: model,
+            name: model,
+            reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'low', name: 'Low' }], defaultEffort: 'high' },
+          }),
+        }
+      }
+      return undefined
+    },
+  }
+  const session = await authorizedCatalog(ctx, { sessionRoute: { provider: 'p', model: 'session-model' } })
+  assert.equal(session.selectionEnabled, false)
+  assert.deepEqual(
+    session.routes.map(route => `${route.provider}/${route.model}`),
+    ['p/session-model'],
+    'the session route replaces the global default, as list_subagent_models would report it',
+  )
+  const fallback = await authorizedCatalog(ctx)
+  assert.deepEqual(
+    fallback.routes.map(route => `${route.provider}/${route.model}`),
+    ['p/global-default'],
+    'without a session route the agent default still answers',
+  )
+})
+
 test('authorizedCatalog propagates a model-selection failure', async () => {
   const ctx = {
     get: name => name === 'subagentModelSelection'
@@ -514,6 +550,32 @@ test('GET reports the env override as the effective file', async t => {
   assert.equal(status, 200)
   assert.equal(body.envOverride, '/tmp/pstack-override.json')
   assert.deepEqual(body.effective, { scope: 'env', path: '/tmp/pstack-override.json' })
+})
+
+test('GET resolves the catalog through the named session', async t => {
+  const { deps, home } = makeDeps({
+    catalog: session => ({
+      selectionEnabled: false,
+      routes: session === 'session-1'
+        ? [{ provider: 'p', providerName: 'P', model: 'session-model', modelName: 'S', efforts: ['high'], defaultEffort: 'high' }]
+        : [],
+    }),
+  })
+  const project = makeProject()
+  clean(t, project, home)
+  const withSession = await handleModelsApi(
+    { method: 'GET', url: `/pstack/api/models?scope=user&session=session-1` },
+    deps,
+  )
+  assert.equal(withSession.status, 200)
+  assert.deepEqual(
+    withSession.body.routes.map(route => `${route.provider}/${route.model}`),
+    ['p/session-model'],
+    'the named session feeds the catalog',
+  )
+  const withoutSession = await handleModelsApi({ method: 'GET', url: '/pstack/api/models?scope=user' }, deps)
+  assert.equal(withoutSession.status, 200)
+  assert.deepEqual(withoutSession.body.routes, [], 'no session keeps the plain catalog')
 })
 
 test('GET rejects a bad scope and bad projects', async t => {

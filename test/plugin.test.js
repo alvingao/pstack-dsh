@@ -148,7 +148,7 @@ function callRoute(route, request) {
   })
 }
 
-function webHarness() {
+function webHarness(overrides = {}) {
   const state = { routes: [], webDisposer: undefined }
   const webServer = {
     register(route) {
@@ -165,7 +165,7 @@ function webHarness() {
       if (deps.includes('commands')) scoped.commands = { register() {} }
       if (deps.includes('webServer')) {
         scoped.webServer = webServer
-        scoped.get = () => undefined
+        scoped.get = overrides.get ?? (() => undefined)
       }
       const result = callback(scoped)
       if (deps.includes('webServer')) state.webDisposer = result
@@ -252,4 +252,50 @@ test('apply skips the models settings API when no web server exists', () => {
   })
   assert.equal(state.webInjected, true)
   assert.equal(state.webResult, undefined)
+})
+
+test('the models API answers the session catalog from the agent registry', async t => {
+  const agents = {
+    get(id) {
+      return id === 'session-1'
+        ? { model: { current: () => ({ provider: 'p', model: 'session-model', reasoningEffort: 'high' }) } }
+        : undefined
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'p', name: 'P' }],
+    listModels: async () => [],
+    resolveModelInfo: async (provider, model) => ({
+      id: model,
+      name: model,
+      reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' },
+    }),
+  }
+  const state = webHarness({ get: name => (name === 'agents' ? agents : name === 'llm' ? llm : undefined) })
+  const home = mkdtempSync(join(tmpdir(), 'pstack-session-home-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const route = state.routes[0]
+  assert.equal(route.path, '/pstack/api/models')
+
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    const session = await callRoute(route, {
+      method: 'GET',
+      url: '/pstack/api/models?scope=user&session=session-1',
+    })
+    assert.equal(session.status, 200)
+    assert.equal(session.json.selectionEnabled, false)
+    assert.deepEqual(
+      session.json.routes.map(entry => `${entry.provider}/${entry.model}`),
+      ['p/session-model'],
+      'the catalog comes from the live session the page names, like list_subagent_models',
+    )
+
+    const gone = await callRoute(route, {
+      method: 'GET',
+      url: '/pstack/api/models?scope=user&session=session-gone',
+    })
+    assert.equal(gone.status, 200)
+    assert.deepEqual(gone.json.routes, [], 'a session that is not live answers no session route')
+  })
+  state.webDisposer()
 })

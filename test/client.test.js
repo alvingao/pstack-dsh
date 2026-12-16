@@ -618,6 +618,7 @@ const USER_CONFIG = {
 /** One fetch that serves the user file and records every request. */
 function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}) {
   const requests = []
+  const puts = []
   let disk = config
   const userDocument = () => ({
     scope: 'user',
@@ -635,9 +636,11 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}
   })
   return {
     requests,
+    puts,
     impl: async (url, init = {}) => {
       requests.push(`${init.method ?? 'GET'} ${url}`)
       if ((init.method ?? 'GET') === 'PUT') {
+        puts.push(JSON.parse(init.body))
         disk = JSON.parse(init.body).config
         return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: disk }) }
       }
@@ -751,6 +754,41 @@ test('the leave guard ignores clicks inside the page and clean drafts', async ()
   guard(outside)
   assert.deepEqual(page.confirmCalls, [], 'a control outside the row detail never asks the guard')
   assert.equal(outside.defaultPrevented, false, 'the host UI outside the row detail stays untouched')
+  page.unmount()
+})
+
+test('the page asks for the catalog of the session the main view retains', async () => {
+  const fetch = userFileFetch()
+  const useSessions = selector => selector({
+    byId: {
+      'session-1': { id: 'session-1', retainedBy: { mainView: 1 } },
+      'session-2': { id: 'session-2', retainedBy: {} },
+    },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, useSessions })
+  await page.settle()
+  assert.ok(
+    fetch.requests.length > 0 && fetch.requests.every(request => request.includes('session=session-1')),
+    'every GET names the session the main view retains',
+  )
+
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'save')[0].props.onClick()
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'the save left the page')
+  assert.equal(fetch.puts[0].session, 'session-1', 'the save validates against the same session catalog')
+  page.unmount()
+})
+
+test('a page without a session seat requests no session catalog', async () => {
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  assert.ok(
+    fetch.requests.length > 0 && fetch.requests.every(request => !request.includes('session=')),
+    'a host without the useSessions seat keeps working without a session',
+  )
   page.unmount()
 })
 
