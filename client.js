@@ -594,6 +594,7 @@ window.__ModuleLoader__.load({
       const [restored, setRestored] = useState(false)
       const sequence = useRef(0)
       const bootstrapped = useRef(false)
+      const loadedQuery = useRef(null)
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -643,6 +644,7 @@ window.__ModuleLoader__.load({
             return
           }
           setData(body)
+          loadedQuery.current = { scope, project }
           const loaded = body.config ?? EMPTY_CONFIG
           const stored = readStoredDraft(body.path)
           if (stored !== null && canonical(stored) !== canonical(loaded)) {
@@ -668,6 +670,14 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (id !== sequence.current) return
           setLoadError(error)
+          // In user scope a project change only feeds shadowedBy: keep the
+          // pick, the draft, and the error, because the file stays the same.
+          if (scope === 'user' && loadedQuery.current?.scope === 'user') return
+          const previous = loadedQuery.current
+          if (previous !== null) {
+            setScope(previous.scope)
+            setProject(previous.project)
+          }
         } finally {
           if (id === sequence.current) setLoading(false)
         }
