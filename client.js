@@ -251,6 +251,23 @@ window.__ModuleLoader__.load({
       return { keep: true, next: null }
     }
 
+    /**
+     * The host control a click would leave this page through, or null. The
+     * plugin manager renders the row's page inside one
+     * `[data-plugin-row-detail]` container whose crumb button unmounts it; a
+     * control of this page, or anything outside that container, is null.
+     */
+    function leavingControl(rootElement, target) {
+      if (rootElement === null || rootElement === undefined) return null
+      if (typeof target?.closest !== 'function' || typeof rootElement.closest !== 'function') return null
+      const detail = rootElement.closest('[data-plugin-row-detail]')
+      if (detail === null || detail === undefined) return null
+      if (typeof rootElement.contains === 'function' && rootElement.contains(target)) return null
+      const control = target.closest('button, [role="tab"]')
+      if (control === null || control === undefined) return null
+      return typeof detail.contains === 'function' && detail.contains(control) ? control : null
+    }
+
     /** A project missing from the registry moves the page to a live one, or to user scope. */
     function reconcileProject(project, scope, projects) {
       if (project === null || project === undefined) return undefined
@@ -522,6 +539,7 @@ window.__ModuleLoader__.load({
       const bootstrapped = useRef(false)
       const loadedQuery = useRef(null)
       const keepDraftFor = useRef(null)
+      const pageRoot = useRef(null)
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -604,6 +622,20 @@ window.__ModuleLoader__.load({
         window.addEventListener('beforeunload', warn)
         return () => window.removeEventListener('beforeunload', warn)
       }, [dirty])
+
+      // The host Back control unmounts this page without beforeunload; stop
+      // its click in the capture phase, before the host's onClick runs.
+      useEffect(() => {
+        if (!dirty) return undefined
+        const guard = event => {
+          if (leavingControl(pageRoot.current, event?.target) === null) return
+          if (window.confirm(t('switchConfirm'))) return
+          if (typeof event?.preventDefault === 'function') event.preventDefault()
+          if (typeof event?.stopPropagation === 'function') event.stopPropagation()
+        }
+        document.addEventListener('click', guard, true)
+        return () => document.removeEventListener('click', guard, true)
+      }, [dirty, t])
 
       function confirmDiscard() {
         return !dirty || window.confirm(t('switchConfirm'))
@@ -756,7 +788,7 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      return h('div', { className: 'pstack-models-root' },
+      return h('div', { className: 'pstack-models-root', ref: pageRoot },
         h('style', null, CSS),
         h(ScopeBar, { t, scope, project, projects: data.projects ?? [], selectReset, busy, onScopeChange, onProjectChange }),
         loading || loadError !== null ? h(StatusLine, { t, loading, loadError }) : null,
@@ -1086,6 +1118,7 @@ window.__ModuleLoader__.load({
         saveBlocked,
         claimsKeepDraft,
         reconcileProject,
+        leavingControl,
       },
     }
   },

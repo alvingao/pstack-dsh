@@ -687,7 +687,8 @@ function firstButtonUnder(node) {
 
 test('the host back control asks before it unmounts a dirty draft', async () => {
   const fetch = userFileFetch()
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  let confirmAnswer = false
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
   await page.settle()
   choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
   await page.settle()
@@ -707,6 +708,7 @@ test('the host back control asks before it unmounts a dirty draft', async () => 
     'the page and its draft stay after the cancel',
   )
 
+  confirmAnswer = true
   const allowed = clickOn(back)
   page.confirmCalls.length = 0
   guard(allowed)

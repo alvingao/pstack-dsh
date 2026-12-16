@@ -184,6 +184,7 @@ export function mountModelsPage(stubs = {}) {
     parent.append(dom)
     node.dom = dom
     if (typeof node.props.ref === 'function') node.props.ref(dom)
+    else if (node.props.ref !== null && typeof node.props.ref === 'object') node.props.ref.current = dom
     for (const child of node.children) wire(child, dom)
   }
 
