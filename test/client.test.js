@@ -1788,6 +1788,54 @@ test('a failed existence check aborts the save without overwriting', async () =>
   page.unmount()
 })
 
+test('a get started before a save does not overwrite the saved state', async () => {
+  const fetch = mutableDiskFetch(USER_CONFIG)
+  let session = 'session-a'
+  const held = { put: null, get: null }
+  const impl = async (url, init = {}) => {
+    const method = init.method ?? 'GET'
+    if (method === 'PUT') {
+      return await new Promise(resolve => {
+        held.put = { release: async () => resolve(await fetch.impl(url, init)) }
+      })
+    }
+    const response = await fetch.impl(url, init)
+    const body = await response.json()
+    if (method === 'GET' && session === 'session-b') {
+      return await new Promise(resolve => {
+        held.get = { release: () => resolve({ ok: response.ok, status: response.status, json: async () => body }) }
+      })
+    }
+    return response
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => true, useSessions: () => session })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.ok(held.put, 'the PUT request is held')
+
+  session = 'session-b'
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.ok(held.get, 'the session get is held with the pre-save file')
+
+  await held.put.release()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save completes')
+  assert.equal(effortValue(page), 'low', 'the page shows the saved value')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the disk holds the saved value')
+
+  held.get.release()
+  await page.settle()
+  assert.equal(effortValue(page), 'low', 'the stale get response does not overwrite the saved state')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the disk keeps the saved value')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.disabled, false, 'the page does not stay at loading')
+  page.unmount()
+})
+
 function saveButton(page) {
   return findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'save')[0]
 }
