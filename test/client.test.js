@@ -914,6 +914,27 @@ test('corrupted stored JSON is ignored and removed', async () => {
   unknown.unmount()
 })
 
+test('a throwing storage never breaks the page', async () => {
+  const blocked = {
+    getItem() { throw new Error('blocked') },
+    setItem() { throw new Error('blocked') },
+    removeItem() { throw new Error('blocked') },
+  }
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: blocked })
+  await page.settle()
+  assert.equal(effortValue(page), 'high', 'the page loads without storage')
+  editEffort(page, 'low')
+  await page.settle()
+  assert.equal(effortValue(page), 'low', 'the edit still lands')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft is dirty',
+  )
+  assert.equal(restoreNotice(page), undefined, 'no restore happens without storage')
+  page.unmount()
+})
+
 test('a restored draft is validated against the current session catalog', async () => {
   const storage = createSessionStorage()
   const wide = userFileFetch({
