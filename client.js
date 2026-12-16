@@ -258,19 +258,17 @@ window.__ModuleLoader__.load({
 
     /**
      * The host control a click would leave this page through, or null. The
-     * plugin manager renders the row's page inside one
-     * `[data-plugin-row-detail]` container whose crumb button unmounts it; a
-     * control of this page, or anything outside that container, is null.
+     * host reports no leave event: the row detail's crumb button unmounts
+     * this page, and a sidebar panel switch unmounts the whole main slot. A
+     * control of this page, or a click on no control, is null.
      */
     function leavingControl(rootElement, target) {
       if (rootElement === null || rootElement === undefined) return null
-      if (typeof target?.closest !== 'function' || typeof rootElement.closest !== 'function') return null
-      const detail = rootElement.closest('[data-plugin-row-detail]')
-      if (detail === null || detail === undefined) return null
-      if (typeof rootElement.contains === 'function' && rootElement.contains(target)) return null
+      if (typeof target?.closest !== 'function' || typeof rootElement.contains !== 'function') return null
+      if (rootElement.contains(target)) return null
       const control = target.closest('button, [role="tab"]')
       if (control === null || control === undefined) return null
-      return typeof detail.contains === 'function' && detail.contains(control) ? control : null
+      return control
     }
 
     /** A project missing from the registry moves the page to a live one, or to user scope. */
@@ -653,8 +651,9 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('beforeunload', warn)
       }, [dirty])
 
-      // The host Back control unmounts this page without beforeunload; stop
-      // its click in the capture phase, before the host's onClick runs.
+      // Host navigation unmounts this page without beforeunload: the row
+      // detail's Back control and a sidebar panel switch. Stop the click in
+      // the capture phase, before the host's onClick runs.
       useEffect(() => {
         if (!dirty) return undefined
         const guard = event => {
