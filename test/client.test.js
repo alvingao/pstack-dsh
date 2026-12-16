@@ -865,6 +865,27 @@ test('a confirmed scope change discards the old draft and another path restores 
   page.unmount()
 })
 
+test('a cancelled scope switch keeps the draft and the selection', async () => {
+  const storage = createSessionStorage()
+  const fetch = userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeProject')[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the scope switch asks before it discards')
+  assert.equal(pagePath(page), '/home/.dsh/pstack-models.json', 'the cancelled switch keeps the selection')
+  assert.equal(effortValue(page), 'low', 'the cancelled switch keeps the draft')
+  assert.equal(storage.length, 1, 'the cancelled switch keeps the stored draft')
+  page.unmount()
+
+  const next = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await next.settle()
+  assert.ok(restoreNotice(next), 'the kept draft is offered back')
+  next.unmount()
+})
+
 test('a clean draft does not restore', async () => {
   const storage = createSessionStorage()
   const fetch = userFileFetch()
