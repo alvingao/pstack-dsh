@@ -1025,6 +1025,29 @@ test('a throwing storage never breaks the page', async () => {
   page.unmount()
 })
 
+test('a user-scope project change keeps the in-memory draft without storage', async () => {
+  const blocked = {
+    getItem() { throw new Error('blocked') },
+    setItem() { throw new Error('blocked') },
+    removeItem() { throw new Error('blocked') },
+  }
+  const fetch = userFileFetch({ projects: [{ path: '/one', title: 'one' }, { path: '/two', title: 'two' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: blocked })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  choose(projectSelect(page), '/two')
+  await page.settle()
+  assert.equal(effortValue(page), 'low', 'the dirty in-memory draft survives the same-file project change')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays dirty without storage',
+  )
+  assert.deepEqual(page.confirmCalls, [], 'the same-file project change asks nothing')
+  page.unmount()
+})
+
 test('a restored draft is validated against the current session catalog', async () => {
   const storage = createSessionStorage()
   const wide = userFileFetch({
