@@ -897,6 +897,62 @@ test('a failed keep-draft refresh keeps the draft, the selection, and the error'
   page.unmount()
 })
 
+test('a vanished project keeps the user-scope draft through the redirect', async () => {
+  let projects = [{ path: '/live', title: 'live' }, { path: '/gone', title: 'gone' }]
+  const requests = []
+  let gets = 0
+  const fetchImpl = async (url, init = {}) => {
+    requests.push(`${init.method ?? 'GET'} ${url}`)
+    gets += 1
+    if (gets === 3) projects = [{ path: '/live', title: 'live' }]
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: '/home/.dsh/pstack-models.json',
+        exists: true,
+        config: USER_CONFIG,
+        sourceVersion: 2,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+        shadowedBy: null,
+        projects,
+        selectionEnabled: true,
+        routes: [CATALOG_ROUTE],
+      }),
+    }
+  }
+  const page = mountModelsPage({ fetch: fetchImpl, confirm: () => true })
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the user-scope edit is in the draft')
+
+  const confirmsBefore = page.confirmCalls.length
+  const projectSelect = findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0]
+  choose(projectSelect, '/gone')
+  await page.settle()
+
+  assert.equal(page.confirmCalls.length, confirmsBefore, 'the keep-draft pick asks nothing')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn')?.props.value, 'low', 'the redirect keeps the edit')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays dirty',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0].props.value,
+    '/live',
+    'the page lands on a live project',
+  )
+  assert.ok(
+    requests.some(request => request.includes('project=%2Fgone')) && requests.some(request => request.endsWith('project=%2Flive')),
+    'the stale pick redirects to a live project',
+  )
+  page.unmount()
+})
+
 /** One fetch that serves one project file and records every request. */
 function projectFileFetch({ config, routes = [CATALOG_ROUTE] } = {}) {
   const requests = []
@@ -1034,4 +1090,3 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
   )
   page.unmount()
 })
-
