@@ -598,6 +598,8 @@ window.__ModuleLoader__.load({
       const bootstrapped = useRef(false)
       const loadedQuery = useRef(null)
       const skipNextLoad = useRef(false)
+      const openPath = useRef(null)
+      const lastDirty = useRef(false)
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -649,19 +651,26 @@ window.__ModuleLoader__.load({
           setData(body)
           loadedQuery.current = { scope, project }
           const loaded = body.config ?? EMPTY_CONFIG
-          const stored = readStoredDraft(body.path)
-          if (stored !== null && canonical(stored) !== canonical(loaded)) {
-            setDraft(stored)
-            setNameDraft(nextProfileName(stored.profiles ?? {}))
-            setRestored(true)
-          } else {
-            if (stored !== null) removeStoredDraft(body.path)
+          if (openPath.current !== body.path) {
+            openPath.current = body.path
+            const stored = readStoredDraft(body.path)
+            if (stored !== null && canonical(stored) !== canonical(loaded)) {
+              setDraft(stored)
+              setNameDraft(nextProfileName(stored.profiles ?? {}))
+              setRestored(true)
+            } else {
+              if (stored !== null) removeStoredDraft(body.path)
+              setDraft(clone(loaded))
+              setNameDraft(nextProfileName(loaded.profiles ?? {}))
+              setRestored(false)
+            }
+            setNameIssue(null)
+            setSaveState(null)
+          } else if (!lastDirty.current) {
+            // The same file stays open in the tab: the editing state
+            // stays, and only a clean draft follows the disk.
             setDraft(clone(loaded))
-            setNameDraft(nextProfileName(loaded.profiles ?? {}))
-            setRestored(false)
           }
-          setNameIssue(null)
-          setSaveState(null)
           if (!bootstrapped.current) {
             bootstrapped.current = true
             const first = Array.isArray(body.projects) && body.projects.length > 0 ? body.projects[0] : undefined
@@ -715,11 +724,15 @@ window.__ModuleLoader__.load({
         if (!dirty) setRestored(false)
       }, [dirty])
 
+      useEffect(() => {
+        lastDirty.current = dirty
+      })
+
       function confirmDiscard() {
         return !dirty || window.confirm(t('switchConfirm'))
       }
 
-      /** A confirmed discard drops the draft at once, so a failed switch cannot leave it behind. */
+      /** A confirmed discard drops the draft at once, so a failed switch or reload cannot leave it behind. */
       function discardDraft() {
         removeStoredDraft(data.path)
         setDraft(clone(base))
@@ -744,7 +757,6 @@ window.__ModuleLoader__.load({
           }
           if (dirty) discardDraft()
         }
-        setSaveState(null)
         setProject(next)
       }
 
@@ -884,7 +896,7 @@ window.__ModuleLoader__.load({
         if (loading || saving) return
         if (dirty) {
           if (!window.confirm(t('reloadConfirm'))) return
-          removeStoredDraft(data.path)
+          discardDraft()
         }
         await refresh()
       }
