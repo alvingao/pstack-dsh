@@ -552,6 +552,28 @@ test('GET reports the env override as the effective file', async t => {
   assert.deepEqual(body.effective, { scope: 'env', path: '/tmp/pstack-override.json' })
 })
 
+test('GET without a project answers the file that wins for the first project', async t => {
+  const project = makeProject()
+  const { deps, home } = makeDeps({ projects: [{ path: project, title: 'proj' }] })
+  clean(t, project, home)
+
+  const missing = await handleModelsApi({ method: 'GET', url: '/pstack/api/models?scope=user' }, deps)
+  assert.deepEqual(
+    missing.body.effective,
+    { scope: 'user', path: join(home, '.dsh', 'pstack-models.json') },
+    'a missing project file leaves the user file effective',
+  )
+
+  writeFileSync(join(project, '.dsh', 'pstack-models.json'), v1Text({ 'bug-fix': ROUTE }))
+  const present = await handleModelsApi({ method: 'GET', url: '/pstack/api/models?scope=user' }, deps)
+  assert.deepEqual(
+    present.body.effective,
+    { scope: 'project', path: join(project, '.dsh', 'pstack-models.json') },
+    'the project file wins when it exists, so the page can open there',
+  )
+  assert.equal(present.body.shadowedBy, join(project, '.dsh', 'pstack-models.json'))
+})
+
 test('GET resolves the catalog through the named session', async t => {
   const { deps, home } = makeDeps({
     catalog: session => ({

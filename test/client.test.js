@@ -792,6 +792,53 @@ test('a page without a session seat requests no session catalog', async () => {
   page.unmount()
 })
 
+test('the page opens on the existing user file when the project file is missing', async () => {
+  const fetch = userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  const pressedScope = findElements(page.tree(), node => node.type === 'button'
+    && String(node.props.className ?? '').includes('pstack-models-scopeButton'))
+    .filter(button => button.props['aria-pressed'] === true)
+    .map(button => button.children.join(''))
+  assert.deepEqual(pressedScope, ['scopeUser'], 'the page opens on the user file the response calls effective')
+  assert.deepEqual(profileNames(page), ['large'], 'the loaded user profiles are visible without a scope click')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-path'))[0].children.join(''),
+    '/home/.dsh/pstack-models.json',
+  )
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'high')
+
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'scopeProject')[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(profileNames(page), [], 'the missing project file shows the empty state when the user selects it')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-path'))[0].children.join(''),
+    '/proj/.dsh/pstack-models.json',
+  )
+  page.unmount()
+})
+
+test('the page opens on the project file when that file wins', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'proj', profiles: { proj: { routes: { 'bug-fix': 'inherit-parent' } } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  const pressedScope = findElements(page.tree(), node => node.type === 'button'
+    && String(node.props.className ?? '').includes('pstack-models-scopeButton'))
+    .filter(button => button.props['aria-pressed'] === true)
+    .map(button => button.children.join(''))
+  assert.deepEqual(pressedScope, ['scopeProject'], 'the page opens on the project file when it is effective')
+  assert.deepEqual(profileNames(page), ['proj'])
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-path'))[0].children.join(''),
+    '/proj/.dsh/pstack-models.json',
+  )
+  page.unmount()
+})
+
 test('a failed keep-draft refresh keeps the draft, the selection, and the error', async () => {
   const fetch = userFileFetch({
     projects: [{ path: '/live', title: 'live' }, { path: '/gone', title: 'gone' }],
