@@ -864,6 +864,117 @@ test('a successful save clears the stored draft', async () => {
   next.unmount()
 })
 
+const TWO_ROLE_CONFIG = {
+  version: 2,
+  activeProfile: 'a',
+  profiles: {
+    a: {
+      routes: {
+        'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' },
+        'swarm workers': { provider: 'p', model: 'm', reasoning_effort: 'high' },
+      },
+    },
+  },
+}
+
+function heldPutFetch({ config }) {
+  const fetch = userFileFetch({ config })
+  let releasePut
+  const gate = new Promise(resolve => { releasePut = resolve })
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const response = await fetch.impl(url, init)
+      await gate
+      return response
+    }
+    return fetch.impl(url, init)
+  }
+  return { requests: fetch.requests, puts: fetch.puts, impl, releasePut: () => releasePut() }
+}
+
+test('a session change during a save keeps the form read-only and the newer draft', async () => {
+  const storage = createSessionStorage()
+  const fetch = heldPutFetch({ config: TWO_ROLE_CONFIG })
+  let session = 'session-a'
+  const page = mountModelsPage({
+    fetch: fetch.impl, confirm: () => true, sessionStorage: storage, useSessions: () => session,
+  })
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saving'], 'the PUT is pending')
+
+  session = 'session-b'
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(
+    selectByLabel(page.tree(), 'swarm workers: effortColumn').props.disabled,
+    true,
+    'a session change does not re-enable editing during the save',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'saving')[0].props.disabled,
+    true,
+    'the save stays pending',
+  )
+
+  choose(selectByLabel(page.tree(), 'swarm workers: effortColumn'), 'low')
+  await page.settle()
+  assert.equal(storage.length, 1, 'the newer draft is stored')
+
+  fetch.releasePut()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save completes')
+  assert.equal(selectByLabel(page.tree(), 'swarm workers: effortColumn').props.value, 'high', 'the page shows the saved values')
+  assert.equal(
+    fetch.puts[0].config.profiles.a.routes['swarm workers'].reasoning_effort,
+    'high',
+    'the save wrote the values the page held at save time',
+  )
+  assert.equal(storage.length, 1, 'the save completion keeps the newer stored draft')
+
+  page.unmount()
+  const next = mountModelsPage({
+    fetch: fetch.impl, confirm: () => true, sessionStorage: storage, useSessions: () => session,
+  })
+  await next.settle()
+  assert.equal(selectByLabel(next.tree(), 'swarm workers: effortColumn').props.value, 'low', 'the remount offers the newer draft back')
+  assert.ok(restoreNotice(next), 'the newer draft is restored with a notice')
+  next.unmount()
+})
+
+test('a save that completes after an unmount keeps the newer page draft', async () => {
+  const storage = createSessionStorage()
+  const fetch = heldPutFetch({ config: TWO_ROLE_CONFIG })
+  const first = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await first.settle()
+  choose(selectByLabel(first.tree(), 'bug-fix: effortColumn'), 'low')
+  await first.settle()
+  saveButton(first).props.onClick()
+  await first.settle()
+  first.unmount()
+
+  const second = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await second.settle()
+  choose(selectByLabel(second.tree(), 'swarm workers: effortColumn'), 'low')
+  await second.settle()
+  assert.equal(storage.length, 1, 'the newer page keeps its stored draft')
+  assert.equal(selectByLabel(second.tree(), 'swarm workers: effortColumn').props.value, 'low', 'the newer page shows its draft')
+
+  fetch.releasePut()
+  await second.settle()
+  assert.equal(storage.length, 1, 'the old save completion does not delete the newer draft')
+  assert.equal(selectByLabel(second.tree(), 'swarm workers: effortColumn').props.value, 'low', 'the newer page keeps showing its draft')
+  second.unmount()
+
+  const third = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await third.settle()
+  assert.equal(selectByLabel(third.tree(), 'swarm workers: effortColumn').props.value, 'low', 'the newer draft is offered back on the next open')
+  third.unmount()
+})
+
 test('a cancelled reload keeps the stored draft', async () => {
   const storage = createSessionStorage()
   const fetch = userFileFetch()
