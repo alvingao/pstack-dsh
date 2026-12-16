@@ -1,7 +1,7 @@
 /**
  * A minimal React runner that mounts the real `client.js` ModelsForm through
  * real UI sequences: state, deps-aware callbacks and effects, refs, and
- * DOM-shaped nodes whose `closest`/`contains` answer the host page's layout.
+ * DOM-shaped nodes.
  *
  * `Promise.resolve()` schedules each re-render, so a test drives one exchange
  * with `await page.settle()` and then inspects `page.tree()`.
@@ -12,11 +12,10 @@ import vm from 'node:vm'
 
 const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
 
-/** One DOM-shaped node: enough `closest`/`contains` for the page's host layout. */
+/** One DOM-shaped node of the mounted page's tree. */
 export class FakeNode {
-  constructor(name, attributes = {}) {
+  constructor(name) {
     this.name = name
-    this.attributes = attributes
     this.parent = null
     this.children = []
   }
@@ -25,25 +24,6 @@ export class FakeNode {
     node.parent = this
     this.children.push(node)
     return node
-  }
-
-  getAttribute(name) {
-    return this.attributes[name] ?? null
-  }
-
-  closest(selector) {
-    for (let node = this; node !== null; node = node.parent) {
-      if (selector === '[data-plugin-row-detail]' && node.attributes['data-plugin-row-detail'] !== undefined) return node
-      if (selector === 'button, [role="tab"]' && node.name === 'button') return node
-    }
-    return null
-  }
-
-  contains(node) {
-    for (let cursor = node; cursor !== null; cursor = cursor.parent) {
-      if (cursor === this) return true
-    }
-    return false
   }
 }
 
