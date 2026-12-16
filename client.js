@@ -259,7 +259,8 @@ window.__ModuleLoader__.load({
     /**
      * The host control a click would leave this page through, or null. The
      * host reports no leave event: the row detail's crumb button unmounts
-     * this page, and a sidebar panel switch unmounts the whole main slot. A
+     * this page, a sidebar panel switch unmounts the whole main slot, and a
+     * sidebar session row opens a session that replaces the main slot. A
      * control of this page, or a click on no control, is null.
      */
     function leavingControl(rootElement, target) {
@@ -267,8 +268,38 @@ window.__ModuleLoader__.load({
       if (typeof target?.closest !== 'function' || typeof rootElement.contains !== 'function') return null
       if (rootElement.contains(target)) return null
       const control = target.closest('button, [role="tab"]')
-      if (control === null || control === undefined) return null
-      return control
+      if (control !== null && control !== undefined) return control
+      return leavingRow(target)
+    }
+
+    /**
+     * The host row that opens a session, or null. The host renders session
+     * rows and search rows as `div role="treeitem"` whose `onClick` opens
+     * the session, so a click on the row or on a span inside it leaves this
+     * page. A workspace row carries `data-row-key="workspace:…"` and only
+     * folds its group, so it stays clickable. Key activation opens a row
+     * only when the row itself holds focus, so key guards must compare the
+     * row with the event target.
+     */
+    function leavingRow(target) {
+      for (let element = target; element !== null && element !== undefined; element = parentOf(element)) {
+        if (attributeOf(element, 'role') !== 'treeitem') continue
+        if (String(attributeOf(element, 'data-row-key') ?? '').startsWith('workspace:')) continue
+        return element
+      }
+      return null
+    }
+
+    /** One attribute of a host element, from the DOM or a host-shaped node. */
+    function attributeOf(element, name) {
+      if (typeof element?.getAttribute === 'function') return element.getAttribute(name)
+      const attributes = element?.attributes ?? element?.attrs
+      return attributes !== null && typeof attributes === 'object' && Object.hasOwn(attributes, name) ? attributes[name] : null
+    }
+
+    /** The element above this one in the host tree, or null. */
+    function parentOf(element) {
+      return element?.parentElement ?? element?.parentNode ?? element?.parent ?? null
     }
 
     /** A project missing from the registry moves the page to a live one, or to user scope. */
@@ -639,6 +670,16 @@ window.__ModuleLoader__.load({
         }
       }, [scope, project, sessionId])
 
+      // A main view that switches sessions with no host click still re-runs
+      // the load effect, because the session feeds the catalog. The file and
+      // the draft are the user's: keep the draft through that refresh.
+      const lastSessionId = useRef(sessionId)
+      useEffect(() => {
+        if (sessionId === lastSessionId.current) return
+        lastSessionId.current = sessionId
+        if (dirty) keepDraftFor.current = sequence.current + 1
+      }, [sessionId])
+
       useEffect(() => { void refresh() }, [refresh])
 
       useEffect(() => {
@@ -652,18 +693,34 @@ window.__ModuleLoader__.load({
       }, [dirty])
 
       // Host navigation unmounts this page without beforeunload: the row
-      // detail's Back control and a sidebar panel switch. Stop the click in
-      // the capture phase, before the host's onClick runs.
+      // detail's Back control, a sidebar panel switch, and a sidebar session
+      // row. A session row opens on click, or on Enter or Space with no
+      // modifiers through its own keydown handler, with no click event. Stop
+      // each event in the capture phase, before the host's handlers run.
       useEffect(() => {
         if (!dirty) return undefined
-        const guard = event => {
-          if (leavingControl(pageRoot.current, event?.target) === null) return
-          if (window.confirm(t('switchConfirm'))) return
+        const stop = event => {
           if (typeof event?.preventDefault === 'function') event.preventDefault()
           if (typeof event?.stopPropagation === 'function') event.stopPropagation()
         }
-        document.addEventListener('click', guard, true)
-        return () => document.removeEventListener('click', guard, true)
+        const onClick = event => {
+          if (leavingControl(pageRoot.current, event?.target) === null) return
+          if (window.confirm(t('switchConfirm'))) return
+          stop(event)
+        }
+        const onKeydown = event => {
+          if (leavingRow(event?.target) !== event?.target) return
+          if (event?.key !== 'Enter' && event?.key !== ' ') return
+          if (event?.altKey || event?.ctrlKey || event?.metaKey || event?.shiftKey) return
+          if (window.confirm(t('switchConfirm'))) return
+          stop(event)
+        }
+        document.addEventListener('click', onClick, true)
+        document.addEventListener('keydown', onKeydown, true)
+        return () => {
+          document.removeEventListener('click', onClick, true)
+          document.removeEventListener('keydown', onKeydown, true)
+        }
       }, [dirty, t])
 
       // The footer must not call a changed draft saved, whatever edited it.
