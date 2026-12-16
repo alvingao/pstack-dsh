@@ -610,9 +610,12 @@ window.__ModuleLoader__.load({
           setSaveState(null)
           if (!bootstrapped.current) {
             bootstrapped.current = true
-            if (scope === 'user' && project === null && body.projects?.length > 0) {
-              setScope('project')
-              setProject(body.projects[0].path)
+            const first = Array.isArray(body.projects) && body.projects.length > 0 ? body.projects[0] : undefined
+            if (scope === 'user' && project === null && typeof first?.path === 'string') {
+              // Open on the file that wins: the project file when it exists,
+              // else the user file the first load already shows.
+              setProject(first.path)
+              if (body.effective?.scope === 'project') setScope('project')
             }
           }
         } catch (error) {
