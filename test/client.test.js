@@ -732,7 +732,39 @@ test('the host back control asks before it unmounts a dirty draft', async () => 
   assert.equal(page.documentListeners.has('click'), false, 'unmount removes the guard')
 })
 
-test('the leave guard ignores clicks inside the page and clean drafts', async () => {
+test('the sidebar panel switch asks before it unmounts a dirty draft', async () => {
+  const fetch = userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] })
+  let confirmAnswer = false
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  assert.ok(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0], 'the draft is dirty')
+
+  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
+  detail.append(page.container)
+  const sidebarButton = new FakeNode('div').append(new FakeNode('button'))
+  const guard = page.documentListeners.get('click')
+  assert.equal(typeof guard, 'function', 'the dirty draft installs the guard')
+
+  const canceled = clickOn(sidebarButton)
+  guard(canceled)
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the sidebar switch asks before the page unmounts')
+  assert.equal(canceled.defaultPrevented, true, 'a cancel stops the host navigation')
+  assert.equal(canceled.propagationStopped, true, 'a cancel stops the sidebar onClick')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the page and its draft stay after the cancel')
+
+  confirmAnswer = true
+  page.confirmCalls.length = 0
+  const allowed = clickOn(sidebarButton)
+  guard(allowed)
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks once per leave attempt')
+  assert.equal(allowed.defaultPrevented, false, 'a confirm lets the host navigate')
+  assert.equal(allowed.propagationStopped, false, 'a confirm lets the host navigate')
+  page.unmount()
+})
+
+test('the leave guard ignores page-internal clicks and clean drafts', async () => {
   const fetch = userFileFetch()
   const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
   await page.settle()
@@ -750,10 +782,10 @@ test('the leave guard ignores clicks inside the page and clean drafts', async ()
   assert.deepEqual(page.confirmCalls, [], 'a control inside the page never asks the guard')
   assert.equal(inside.defaultPrevented, false, 'the page keeps its own confirmations')
 
-  const outside = clickOn(new FakeNode('button'))
-  guard(outside)
-  assert.deepEqual(page.confirmCalls, [], 'a control outside the row detail never asks the guard')
-  assert.equal(outside.defaultPrevented, false, 'the host UI outside the row detail stays untouched')
+  const plain = clickOn(new FakeNode('span'))
+  guard(plain)
+  assert.deepEqual(page.confirmCalls, [], 'a click on no control never asks the guard')
+  assert.equal(plain.defaultPrevented, false, 'host content outside the page stays clickable')
   page.unmount()
 })
 
