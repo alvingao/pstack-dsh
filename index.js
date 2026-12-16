@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverSkills, parseFrontmatter } from './lib/skills.js'
 import { renderRoutes, routesFile } from './lib/routes.js'
 import { installMode } from './lib/mode.js'
+import { installWorktreeGuard } from './lib/worktree-guard.js'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'pstack'
@@ -73,4 +74,5 @@ export function apply(ctx) {
   }
   ctx.skills.registerProvider(() => provider)
   installMode(ctx, { root, routes: cwd => renderRoutes(routesFile(cwd)) })
+  installWorktreeGuard(ctx)
 }
