@@ -773,8 +773,11 @@ test('other methods answer 405', async () => {
 test('normalizeConfig honors the version key', () => {
   assert.throws(() => parseConfig('{"version":2,"activeProfile":"large"}'), /profiles must be an object/)
   assert.throws(() => parseConfig('{"version":3,"profiles":{}}'), /unsupported version 3/)
-  assert.throws(() => parseConfig('{"version":0,"routes":{}}'), /unsupported version 0/)
+  assert.throws(() => parseConfig('{"version":"2","profiles":{}}'), /unsupported version 2/)
   assert.deepEqual(parseConfig('{"version":1,"routes":{}}'), EMPTY_CONFIG, 'version 1 reads as the default profile')
+  assert.deepEqual(parseConfig('{"version":"1","routes":{}}'), EMPTY_CONFIG, 'a string "1" reads as the default profile')
+  assert.deepEqual(parseConfig('{"version":null,"routes":{}}'), EMPTY_CONFIG, 'a null version reads as the default profile')
+  assert.deepEqual(parseConfig('{"version":0,"routes":{}}'), EMPTY_CONFIG, 'a zero version reads as the default profile')
   assert.deepEqual(parseConfig('{"routes":{}}'), EMPTY_CONFIG, 'a versionless file reads as version 1')
   assert.deepEqual(parseConfig('{"profiles":{}}'), { version: 2, profiles: {} }, 'a profiles file reads as version 2')
 })

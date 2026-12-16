@@ -129,6 +129,22 @@ test('version 1 reads as the default profile', t => {
   assert.match(renderRoutes(file), /Active profile: `default`\./)
 })
 
+test('a non-numeric version still reads as the version-1 default profile', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'pstack-loose-routes-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'pstack-models.json')
+  writeFileSync(file, JSON.stringify({
+    version: '1',
+    budget: 'large',
+    routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } },
+  }))
+  const text = renderRoutes(file)
+  assert.match(text, /Active profile: `default`\./)
+  assert.match(text, /bug-fix.*p\/m at effort high/)
+  assert.match(text, /Budget: large/)
+  assert.doesNotMatch(text, /No readable/)
+})
+
 test('version 2 renders the active profile and the profile line', t => {
   const directory = mkdtempSync(join(tmpdir(), 'pstack-v2-routes-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
