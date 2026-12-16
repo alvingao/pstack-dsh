@@ -597,6 +597,7 @@ window.__ModuleLoader__.load({
       const sequence = useRef(0)
       const bootstrapped = useRef(false)
       const loadedQuery = useRef(null)
+      const skipNextLoad = useRef(false)
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
@@ -676,16 +677,25 @@ window.__ModuleLoader__.load({
           // pick, the draft, and the error, because the file stays the same.
           if (scope === 'user' && loadedQuery.current?.scope === 'user') return
           const previous = loadedQuery.current
-          if (previous !== null) {
-            setScope(previous.scope)
-            setProject(previous.project)
-          }
+          if (previous === null || (previous.scope === scope && previous.project === project)) return
+          // The revert restores the query behind the data on screen, so no
+          // load may follow it: a reload of a pick the registry lost
+          // reconciles away again and loops this failure between the picks.
+          skipNextLoad.current = true
+          setScope(previous.scope)
+          setProject(previous.project)
         } finally {
           if (id === sequence.current) setLoading(false)
         }
       }, [scope, project, sessionId])
 
-      useEffect(() => { void refresh() }, [refresh])
+      useEffect(() => {
+        if (skipNextLoad.current) {
+          skipNextLoad.current = false
+          return
+        }
+        void refresh()
+      }, [refresh])
 
       useEffect(() => {
         if (!dirty) return undefined
@@ -709,10 +719,17 @@ window.__ModuleLoader__.load({
         return !dirty || window.confirm(t('switchConfirm'))
       }
 
+      /** A confirmed discard drops the draft at once, so a failed switch cannot leave it behind. */
+      function discardDraft() {
+        removeStoredDraft(data.path)
+        setDraft(clone(base))
+        setNameDraft(nextProfileName(base.profiles ?? {}))
+      }
+
       function onScopeChange(next) {
         if (next === scope || saving) return
         if (!confirmDiscard()) return
-        if (dirty) removeStoredDraft(data.path)
+        if (dirty) discardDraft()
         setSaveState(null)
         setScope(next)
       }
@@ -725,7 +742,7 @@ window.__ModuleLoader__.load({
             setSelectReset(count => count + 1)
             return
           }
-          if (dirty) removeStoredDraft(data.path)
+          if (dirty) discardDraft()
         }
         setSaveState(null)
         setProject(next)
