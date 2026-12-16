@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { ROLE_ORDER, SEAT_LIMITS } from '../lib/models.js'
+import { FakeNode, mountModelsPage, selectByLabel, choose } from './helpers/models-page.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
@@ -608,3 +609,136 @@ test('the project scope button is disabled when no project is open', () => {
   const open = scopeButtons(renderModelsForm({ projects: [{ path: '/proj', title: 'proj' }] }))
   assert.equal(open.project.props.disabled, false, 'an open project keeps the button enabled')
 })
+
+const CATALOG_ROUTE = { provider: 'p', providerName: 'P', model: 'm', modelName: 'M', efforts: ['high', 'low'], defaultEffort: 'high' }
+const USER_CONFIG = {
+  version: 2,
+  activeProfile: 'large',
+  profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
+}
+
+/** One fetch that serves the user file and records every request. */
+function userFileFetch({ config = USER_CONFIG, failProject } = {}) {
+  const requests = []
+  let disk = config
+  return {
+    requests,
+    impl: async (url, init = {}) => {
+      requests.push(`${init.method ?? 'GET'} ${url}`)
+      if ((init.method ?? 'GET') === 'PUT') {
+        disk = JSON.parse(init.body).config
+        return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: disk }) }
+      }
+      const params = new URL(url, 'http://x').searchParams
+      if (failProject && params.get('project') === failProject) {
+        return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          scope: 'user',
+          path: '/home/.dsh/pstack-models.json',
+          exists: true,
+          config: disk,
+          sourceVersion: 2,
+          error: null,
+          envOverride: null,
+          effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+          shadowedBy: null,
+          projects: [],
+          selectionEnabled: true,
+          routes: [CATALOG_ROUTE],
+        }),
+      }
+    },
+  }
+}
+
+/** The host row detail around a mounted page, with its Back control. */
+function hostRowDetail(page) {
+  const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
+  const back = detail.append(new FakeNode('button'))
+  detail.append(page.container)
+  return { detail, back }
+}
+
+/** One click event aimed at a node, with cancellation spies. */
+function clickOn(target) {
+  const event = {
+    target,
+    defaultPrevented: false,
+    propagationStopped: false,
+    preventDefault() { this.defaultPrevented = true },
+    stopPropagation() { this.propagationStopped = true },
+  }
+  return event
+}
+
+function firstButtonUnder(node) {
+  if (node === null || node === undefined) return undefined
+  if (node.name === 'button') return node
+  for (const child of node.children) {
+    const found = firstButtonUnder(child)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+test('the host back control asks before it unmounts a dirty draft', async () => {
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  assert.ok(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0], 'the draft is dirty')
+
+  const { back } = hostRowDetail(page)
+  const guard = page.documentListeners.get('click')
+  assert.equal(typeof guard, 'function', 'a dirty draft installs a document click guard')
+
+  const canceled = clickOn(back)
+  guard(canceled)
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks before the page leaves')
+  assert.equal(canceled.defaultPrevented, true, 'a cancel stops the click before the host sees it')
+  assert.equal(canceled.propagationStopped, true, 'a cancel stops the click from reaching the host onClick')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the page and its draft stay after the cancel',
+  )
+
+  const allowed = clickOn(back)
+  page.confirmCalls.length = 0
+  guard(allowed)
+  assert.deepEqual(page.confirmCalls, ['switchConfirm'], 'the guard asks once per leave attempt')
+  assert.equal(allowed.defaultPrevented, false, 'a confirm lets the host navigate')
+  assert.equal(allowed.propagationStopped, false, 'a confirm lets the host navigate')
+  page.unmount()
+  assert.equal(page.documentListeners.has('click'), false, 'unmount removes the guard')
+})
+
+test('the leave guard ignores clicks inside the page and clean drafts', async () => {
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(page.documentListeners.has('click'), false, 'a clean draft installs no guard')
+
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  hostRowDetail(page)
+  const guard = page.documentListeners.get('click')
+  assert.equal(typeof guard, 'function', 'the dirty draft installs the guard')
+
+  const own = firstButtonUnder(page.container)
+  const inside = clickOn(own)
+  guard(inside)
+  assert.deepEqual(page.confirmCalls, [], 'a control inside the page never asks the guard')
+  assert.equal(inside.defaultPrevented, false, 'the page keeps its own confirmations')
+
+  const outside = clickOn(new FakeNode('button'))
+  guard(outside)
+  assert.deepEqual(page.confirmCalls, [], 'a control outside the row detail never asks the guard')
+  assert.equal(outside.defaultPrevented, false, 'the host UI outside the row detail stays untouched')
+  page.unmount()
+})
+
