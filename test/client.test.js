@@ -830,6 +830,37 @@ test('the page opens on the project file when that file wins', async () => {
   page.unmount()
 })
 
+function statusTexts(page) {
+  return findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-statusLine'))
+    .map(node => node.children.join(''))
+}
+
+test('a new edit clears the saved status', async () => {
+  const fetch = userFileFetch()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'save')[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save reports success')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the saved draft is clean',
+  )
+
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'high')
+  await page.settle()
+  assert.deepEqual(statusTexts(page), [], 'the footer no longer claims the current draft is saved')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the new edit marks the draft dirty',
+  )
+  page.unmount()
+})
+
 test('a failed keep-draft refresh keeps the draft, the selection, and the error', async () => {
   const fetch = userFileFetch({
     projects: [{ path: '/live', title: 'live' }, { path: '/gone', title: 'gone' }],
