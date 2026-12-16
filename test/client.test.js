@@ -1435,6 +1435,58 @@ test('save asks no confirm when the file is gone at save time', async () => {
   page.unmount()
 })
 
+test('a failed existence check aborts the save without overwriting', async () => {
+  const external = { version: 2, activeProfile: 'setup', profiles: { setup: { routes: { 'bug-fix': 'inherit-parent' } } } }
+  let disk = null
+  let failGet = false
+  const puts = []
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      puts.push(body)
+      disk = body.config
+      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: disk }) }
+    }
+    if (failGet) return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: '/home/.dsh/pstack-models.json',
+        exists: disk !== null,
+        config: disk,
+        sourceVersion: disk !== null ? 2 : null,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+        shadowedBy: null,
+        projects: [],
+        selectionEnabled: true,
+        routes: [CATALOG_ROUTE],
+      }),
+    }
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => true })
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'newProfile')[0].props.onClick()
+  await page.settle()
+
+  disk = external
+  failGet = true
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the failed check asks nothing')
+  assert.equal(puts.length, 0, 'the save sends no PUT')
+  assert.deepEqual(disk, external, 'the externally created file is unchanged')
+  assert.deepEqual(statusTexts(page), ['saveFailed saveCheckFailed'], 'the abort reports a visible error')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays after the aborted save',
+  )
+  page.unmount()
+})
+
 function saveButton(page) {
   return findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'save')[0]
 }
