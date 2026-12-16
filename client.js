@@ -887,6 +887,11 @@ window.__ModuleLoader__.load({
           }
           const body = await putModels(scope, project, sessionId, draft)
           const config = body?.config ?? clone(draft)
+          // Loads that started before the PUT completed carry pre-save
+          // data: retire them, and settle the loading flag their
+          // discarded responses no longer clear.
+          sequence.current += 1
+          setLoading(false)
           // Remove the stored draft only when no newer edit or page
           // replaced it while this save was running.
           const stored = readStoredDraft(data.path)
