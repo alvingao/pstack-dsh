@@ -1184,6 +1184,89 @@ function pagePath(page) {
   return findElements(page.tree(), node => node.props.className === 'pstack-models-path')[0].children.join('')
 }
 
+/** One fetch over the user file, with a disk state the test controls. */
+function mutableDiskFetch(initial) {
+  const requests = []
+  const puts = []
+  let disk = initial
+  const impl = async (url, init = {}) => {
+    requests.push(`${init.method ?? 'GET'} ${url}`)
+    if ((init.method ?? 'GET') === 'PUT') {
+      puts.push(JSON.parse(init.body))
+      disk = JSON.parse(init.body).config
+      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: disk }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: '/home/.dsh/pstack-models.json',
+        exists: disk !== null,
+        config: disk,
+        sourceVersion: disk !== null ? 2 : null,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+        shadowedBy: null,
+        projects: [],
+        selectionEnabled: true,
+        routes: [CATALOG_ROUTE],
+      }),
+    }
+  }
+  return { requests, puts, impl, setDisk: value => { disk = value }, disk: () => disk }
+}
+
+test('save confirms against the file state at save time', async () => {
+  const external = { version: 2, activeProfile: 'setup', profiles: { setup: { routes: { 'bug-fix': 'inherit-parent' } } } }
+  const fetch = mutableDiskFetch(null)
+  let confirmAnswer = false
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'newProfile')[0].props.onClick()
+  await page.settle()
+  assert.ok(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0], 'the draft is dirty')
+
+  fetch.setDisk(external)
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['saveConfirm'], 'a file written after the load still asks before the save overwrites it')
+  assert.equal(fetch.puts.length, 0, 'a declined confirm sends no PUT')
+  assert.deepEqual(fetch.disk(), external, 'the external file is unchanged')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays after the declined save',
+  )
+
+  confirmAnswer = true
+  page.confirmCalls.length = 0
+  fetch.setDisk(external)
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['saveConfirm'], 'an accepted confirm saves once')
+  assert.equal(fetch.puts.length, 1, 'the accepted confirm sends the PUT')
+  assert.equal(fetch.puts[0].config.profiles.profile.routes['bug-fix'], undefined, 'the save wrote the page draft')
+  assert.equal(fetch.disk().activeProfile, 'profile', 'the save replaced the external file')
+  page.unmount()
+})
+
+test('save asks no confirm when the file is gone at save time', async () => {
+  const fetch = mutableDiskFetch(USER_CONFIG)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+
+  fetch.setDisk(null)
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'a file deleted after the load needs no overwrite confirm')
+  assert.equal(fetch.puts.length, 1, 'the save proceeds without a file to overwrite')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the save wrote the page draft')
+  page.unmount()
+})
+
 function saveButton(page) {
   return findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'save')[0]
 }
