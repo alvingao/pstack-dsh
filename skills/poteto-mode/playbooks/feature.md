@@ -16,7 +16,7 @@
 7. If the design is contested, `interrogate` before shipping.
 8. Run **Opening a PR**.
 
-Outside the cleanup passes, the lead does not patch a worker's diff. When the lead finds a defect, record it for the pre-PR review or dispatch a fresh fixer.
+Outside the cleanup passes, the lead does not patch a worker's diff. When the lead finds a defect, record it for triage in the pre-PR review loop or dispatch a fresh fixer.
 
 DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent), so a delegated worker cannot fan out internally. The root lead owns the checkpoint inline and fans out from the root after the blocking phase. Keep code-coupled work, such as one feature or one migration, on one worker spawned by the root lead. Fan out in parallel from the root for slices that produce independent artifacts, such as audits, cross-subsystem investigations, and competing experiments. Rewrite the checkpoint at phase boundaries. Spawn a fresh worker instead of chaining interrupts.
 
