@@ -3,8 +3,6 @@
  * real UI sequences: state, deps-aware callbacks and effects, refs, and
  * DOM-shaped nodes whose `closest`/`contains` answer the host page's layout.
  *
- * The runner is deliberately small: every hook lives in `ModelsForm` (the
- * child components are pure), so one hook list per mounted page is enough.
  * `Promise.resolve()` schedules each re-render, so a test drives one exchange
  * with `await page.settle()` and then inspects `page.tree()`.
  */
@@ -27,6 +25,10 @@ export class FakeNode {
     node.parent = this
     this.children.push(node)
     return node
+  }
+
+  getAttribute(name) {
+    return this.attributes[name] ?? null
   }
 
   closest(selector) {
@@ -171,7 +173,6 @@ export function mountModelsPage(stubs = {}) {
     return node
   }
 
-  /** Give every host element one FakeNode and answer its `ref`. */
   function wire(node, parent) {
     if (node === null || node === undefined || typeof node !== 'object') return
     if (Array.isArray(node)) {
@@ -267,12 +268,10 @@ export function buttonByText(root, textValue) {
   return findElements(root, node => node.type === 'button' && node.children.join('') === textValue)[0]
 }
 
-/** The `select` whose `aria-label` matches. */
 export function selectByLabel(root, label) {
   return findElements(root, node => node.type === 'select' && node.props['aria-label'] === label)[0]
 }
 
-/** Drive one `select` change like a user picking an option. */
 export function choose(select, value) {
   select.props.onChange({ target: { value } })
 }

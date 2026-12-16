@@ -28,8 +28,7 @@ export const inject = ['skills']
 
 const PROVIDER = 'pstack'
 
-/** Largest accepted request body, in bytes. */
-const MAX_MODELS_BODY = 1024 * 1024
+const MAX_MODELS_BODY_BYTES = 1024 * 1024
 
 function renderHeader(root) {
   return [
@@ -69,7 +68,6 @@ function createProvider(root) {
   return { provider, warnings }
 }
 
-/** List the workspace registry as `{ path, title }` rows. */
 function listWorkspaces(ctx) {
   const registry = optionalService(ctx, 'workspaceRegistry')
   if (typeof registry?.list !== 'function') return []
@@ -101,7 +99,6 @@ function sessionRouteOf(ctx, session) {
   }
 }
 
-/** The models API dependencies, resolved from the scoped context. */
 function createModelsDeps(ctx) {
   return {
     readConfig,
@@ -122,22 +119,20 @@ function createModelsDeps(ctx) {
   }
 }
 
-/** Answer one JSON response. */
 function sendJson(res, status, payload) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(JSON.stringify(payload))
 }
 
-/** Read one request body as text, capped at `MAX_MODELS_BODY` bytes. */
 function readBodyText(req) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
     req.on('data', chunk => {
       size += chunk.length
-      if (size > MAX_MODELS_BODY) {
+      if (size > MAX_MODELS_BODY_BYTES) {
         req.destroy()
-        reject(new Error(`request body exceeds ${MAX_MODELS_BODY} bytes`))
+        reject(new Error(`request body exceeds ${MAX_MODELS_BODY_BYTES} bytes`))
         return
       }
       chunks.push(chunk)
@@ -147,7 +142,6 @@ function readBodyText(req) {
   })
 }
 
-/** Adapt one Node request/response pair to the pure models API handler. */
 async function serveModelsApi(req, res, deps) {
   try {
     const body = req.method === 'PUT' ? await readBodyText(req) : undefined

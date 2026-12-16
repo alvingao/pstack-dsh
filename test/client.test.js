@@ -110,7 +110,6 @@ function loadClientWithReact(React) {
   return loads[0].factory(require)
 }
 
-/** Render ModelsForm once, with the state values in hook-call order. */
 function renderModelsForm(overrides = {}) {
   const data = overrides.data ?? {
     path: '/home/.dsh/pstack-models.json',
@@ -166,7 +165,6 @@ function renderModelsForm(overrides = {}) {
   return page.type(page.props)
 }
 
-/** Collect every stub element that matches, depth first. */
 function findElements(node, predicate, found = []) {
   if (node === null || node === undefined || typeof node !== 'object') return found
   if (Array.isArray(node)) {
@@ -518,22 +516,23 @@ test('a reserved profile name from the loaded file blocks the save with a notice
   assert.equal(dicts.zh.nameReservedNotice, '重命名或删除保留名称的预设：')
 })
 
-test('a project change in user scope keeps the draft and asks nothing', () => {
-  assert.match(
-    source,
-    /onProjectChange\(next\) \{[\s\S]{0,120}?scope === 'user'[\s\S]{0,80}?keepDraftFor\.current = sequence\.current \+ 1[\s\S]{0,40}?confirmDiscard\(\)/,
-    'the user-scope branch names the next refresh and skips the confirm',
+test('a user-scope project change keeps the draft and asks nothing', async () => {
+  const fetch = userFileFetch({ projects: [{ path: '/one', title: 'one' }, { path: '/two', title: 'two' }] })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
+  await page.settle()
+  const confirmsBefore = page.confirmCalls.length
+  const projectSelect = findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0]
+  choose(projectSelect, '/two')
+  await page.settle()
+  assert.equal(page.confirmCalls.length, confirmsBefore, 'the user-scope project pick asks nothing')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn')?.props.value, 'low', 'the draft survives the project change')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft stays dirty',
   )
-  assert.match(
-    source,
-    /const id = sequence\.current \+ 1\n\s*sequence\.current = id\n\s*const \{ keep, next \} = claimsKeepDraft\(keepDraftFor\.current, id\)\n\s*keepDraftFor\.current = next/,
-    'refresh claims the keep-draft flag for its own id right after it takes the id',
-  )
-  assert.match(
-    source,
-    /setData\(body\)[\s\S]{0,80}?if \(!keep\) \{[\s\S]{0,120}?setDraft\(/,
-    'refresh replaces the draft only when no refresh claimed the flag',
-  )
+  page.unmount()
 })
 
 test('claimsKeepDraft lets only the named refresh id keep the draft', () => {
@@ -615,7 +614,6 @@ const USER_CONFIG = {
   profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
 }
 
-/** One fetch that serves the user file and records every request. */
 function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}) {
   const requests = []
   const puts = []
@@ -668,7 +666,6 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject } = {}
   }
 }
 
-/** The host row detail around a mounted page, with its Back control. */
 function hostRowDetail(page) {
   const detail = new FakeNode('div', { 'data-plugin-row-detail': '@tanyun/pstack-dsh#pstack-dsh' })
   const back = detail.append(new FakeNode('button'))
@@ -676,7 +673,6 @@ function hostRowDetail(page) {
   return { detail, back }
 }
 
-/** One click event aimed at a node, with cancellation spies. */
 function clickOn(target) {
   const event = {
     target,
@@ -688,7 +684,6 @@ function clickOn(target) {
   return event
 }
 
-/** One keydown event aimed at a node, with cancellation spies. */
 function keyOn(target, key, modifiers = {}) {
   return {
     target,
@@ -1147,7 +1142,6 @@ test('a vanished project keeps the user-scope draft through the redirect', async
   page.unmount()
 })
 
-/** One fetch that serves one project file and records every request. */
 function projectFileFetch({ config, routes = [CATALOG_ROUTE] } = {}) {
   const requests = []
   let disk = config
@@ -1179,12 +1173,10 @@ function projectFileFetch({ config, routes = [CATALOG_ROUTE] } = {}) {
   }
 }
 
-/** The file path the footer shows. */
 function pagePath(page) {
   return findElements(page.tree(), node => node.props.className === 'pstack-models-path')[0].children.join('')
 }
 
-/** One fetch over the user file, with a disk state the test controls. */
 function mutableDiskFetch(initial) {
   const requests = []
   const puts = []

@@ -62,7 +62,6 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    /** The draft after a profile switch: the same edits with the chosen profile active. */
     function withSwitchedProfile(draft, name) {
       return { ...draft, activeProfile: name }
     }
@@ -290,14 +289,10 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    /** One attribute of a host element, from the DOM or a host-shaped node. */
     function attributeOf(element, name) {
-      if (typeof element?.getAttribute === 'function') return element.getAttribute(name)
-      const attributes = element?.attributes ?? element?.attrs
-      return attributes !== null && typeof attributes === 'object' && Object.hasOwn(attributes, name) ? attributes[name] : null
+      return typeof element?.getAttribute === 'function' ? element.getAttribute(name) : null
     }
 
-    /** The element above this one in the host tree, or null. */
     function parentOf(element) {
       return element?.parentElement ?? element?.parentNode ?? element?.parent ?? null
     }
@@ -592,6 +587,10 @@ window.__ModuleLoader__.load({
       const keepDraftFor = useRef(null)
       const pageRoot = useRef(null)
 
+      function keepDraftOnNextRefresh() {
+        keepDraftFor.current = sequence.current + 1
+      }
+
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
       const dirty = draft !== null && canonical(draft) !== canonical(base)
@@ -630,8 +629,7 @@ window.__ModuleLoader__.load({
           if (id !== sequence.current) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
-            // The redirect names the next refresh.
-            if (keep) keepDraftFor.current = id + 1
+            if (keep) keepDraftOnNextRefresh()
             setProject(change.project)
             setScope(change.scope)
             return
@@ -648,8 +646,6 @@ window.__ModuleLoader__.load({
             bootstrapped.current = true
             const first = Array.isArray(body.projects) && body.projects.length > 0 ? body.projects[0] : undefined
             if (scope === 'user' && project === null && typeof first?.path === 'string') {
-              // Open on the file that wins: the project file when it exists,
-              // else the user file the first load already shows.
               setProject(first.path)
               if (body.effective?.scope === 'project') setScope('project')
             }
@@ -657,8 +653,6 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (id !== sequence.current) return
           setLoadError(error)
-          // A keep-draft refresh promised to keep the draft without a confirm:
-          // keep the picked selection too, and let the error stay visible.
           if (keep) return
           if (loadedQuery.current !== null) {
             const previous = loadedQuery.current
@@ -670,14 +664,11 @@ window.__ModuleLoader__.load({
         }
       }, [scope, project, sessionId])
 
-      // A main view that switches sessions with no host click still re-runs
-      // the load effect, because the session feeds the catalog. The file and
-      // the draft are the user's: keep the draft through that refresh.
       const lastSessionId = useRef(sessionId)
       useEffect(() => {
         if (sessionId === lastSessionId.current) return
         lastSessionId.current = sessionId
-        if (dirty) keepDraftFor.current = sequence.current + 1
+        if (dirty) keepDraftOnNextRefresh()
       }, [sessionId])
 
       useEffect(() => { void refresh() }, [refresh])
@@ -723,7 +714,6 @@ window.__ModuleLoader__.load({
         }
       }, [dirty, t])
 
-      // The footer must not call a changed draft saved, whatever edited it.
       useEffect(() => {
         if (staleSavedStatus(dirty, saveState)) setSaveState(null)
       }, [dirty, saveState])
@@ -742,7 +732,7 @@ window.__ModuleLoader__.load({
       function onProjectChange(next) {
         if (next === project || saving) return
         if (scope === 'user') {
-          keepDraftFor.current = sequence.current + 1
+          keepDraftOnNextRefresh()
         } else if (!confirmDiscard()) {
           setSelectReset(count => count + 1)
           return
@@ -847,12 +837,6 @@ window.__ModuleLoader__.load({
         setDraft(removeSeat(draft, role, row.seatIndex))
       }
 
-      /**
-       * True when the target file is on disk now. The GET document reports
-       * `exists`, so the save asks the same contract it loaded from instead
-       * of trusting the flag the last GET cached: another tool can create or
-       * delete the file while this page is open.
-       */
       async function fileExistsNow() {
         try {
           const body = await fetchModels(scope, project, sessionId)
