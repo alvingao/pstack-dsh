@@ -7,7 +7,7 @@ import vm from 'node:vm'
 import { handleModelsApi } from '../lib/models-api.js'
 import { ROLE_ORDER, SEAT_LIMITS, readConfig, writeConfig } from '../lib/models.js'
 import { routesFile } from '../lib/routes.js'
-import { mountModelsPage, selectByLabel, choose, createSessionStorage } from './helpers/models-page.js'
+import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage } from './helpers/models-page.js'
 import { withEnv } from './helpers/env.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
@@ -70,6 +70,7 @@ function applyClient(module) {
   const registrations = []
   const localeCalls = []
   const effects = []
+  const registeredDicts = {}
   const ctx = {
     effect(fn) {
       effects.push(fn)
@@ -79,12 +80,17 @@ function applyClient(module) {
     locale: {
       register(ns, dicts) {
         localeCalls.push({ ns, dicts })
+        registeredDicts[ns] = dicts.zh
         return () => {}
       },
+      bind: ns => key => registeredDicts[ns]?.[key] ?? key,
     },
     slots: {
       inject(owner, install) {
-        assert.equal(owner, 'plugins.row.config')
+        assert.ok(
+          ['plugins.row.config', 'settings.section', 'settings.section.icon'].includes(owner),
+          `unexpected slot owner: ${owner}`,
+        )
         install()
       },
       register(options, component) {
@@ -93,7 +99,7 @@ function applyClient(module) {
     },
   }
   module.apply(ctx)
-  return { registrations, localeCalls, effects }
+  return { registrations, localeCalls, effects, registeredDicts }
 }
 
 function loadClientWithReact(React) {
@@ -181,18 +187,30 @@ function findElements(node, predicate, found = []) {
   return found
 }
 
-test('registers the models page into the plugins.row.config slot', () => {
+test('registers the models page, the settings section, and its nav icon', () => {
   const { module, requires } = loadClient()
-  const { registrations, localeCalls, effects } = applyClient(module)
+  const { registrations, localeCalls, effects, registeredDicts } = applyClient(module)
   assert.equal(effects.length, 1)
   assert.deepEqual(localeCalls.map(call => call.ns), ['pstack.models'])
-  assert.equal(registrations.length, 1)
+  assert.equal(registrations.length, 3)
   assert.deepEqual(plain(registrations[0].options), {
     name: 'plugins.row.config',
     key: '@tanyun/pstack-dsh#pstack-dsh',
     locale: 'pstack.models',
   })
   assert.equal(typeof registrations[0].component, 'function')
+  assert.equal(registrations[1].options.name, 'settings.section')
+  assert.equal(registrations[1].options.id, 'pstack-models')
+  assert.equal(registrations[1].options.order, 100)
+  assert.equal(registrations[1].options.locale, 'pstack.models')
+  assert.equal(typeof registrations[1].options.label, 'function', 'the nav label is a locale-following thunk')
+  assert.equal(registrations[1].options.label(), 'pstack 模型')
+  registeredDicts['pstack.models'] = localeCalls[0].dicts.en
+  assert.equal(registrations[1].options.label(), 'pstack models', 'the nav label follows a locale switch')
+  assert.equal(typeof registrations[1].component, 'function')
+  assert.equal(registrations[2].options.name, 'settings.section.icon')
+  assert.equal(registrations[2].options.id, 'pstack-models', 'the nav icon shares the section id')
+  assert.equal(typeof registrations[2].component, 'function')
   assert.deepEqual(requires, ['react'], 'the factory must only require react')
   assert.doesNotMatch(source, /@deepseek-ai\//, 'no Harness Client package imports')
 })
@@ -297,6 +315,46 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   const { dicts } = localeCalls[0]
   assert.ok(dicts.en.nameReserved.length > 0, 'en carries nameReserved')
   assert.ok(dicts.zh.nameReserved.length > 0, 'zh carries nameReserved')
+})
+
+test('withBudget writes, replaces, and clears the active profile budget', () => {
+  const { module } = loadClient()
+  const { withBudget } = module.helpers
+  const draft = {
+    version: 2,
+    activeProfile: 'a',
+    profiles: {
+      a: { budget: 'large', routes: { 'bug-fix': 'inherit-parent' } },
+      b: { routes: {} },
+    },
+  }
+  const frozen = plain(draft)
+  const medium = withBudget(draft, 'medium')
+  assert.equal(medium.profiles.a.budget, 'medium')
+  assert.equal(Object.hasOwn(medium.profiles.b, 'budget'), false, 'other profiles keep no budget')
+  assert.deepEqual(plain(draft), frozen, 'the draft is not mutated')
+  assert.equal(Object.hasOwn(withBudget(draft, '').profiles.a, 'budget'), false, 'an empty pick removes the key')
+  assert.equal(Object.hasOwn(withBudget(draft, undefined).profiles.a, 'budget'), false, 'undefined removes the key')
+  const added = withBudget({ version: 2, activeProfile: 'b', profiles: draft.profiles }, 'small')
+  assert.deepEqual(plain(added.profiles.b), { routes: {}, budget: 'small' }, 'a missing budget is added')
+  const noActive = withBudget({ version: 2, profiles: { a: { routes: {} } } }, 'small')
+  assert.equal(noActive.profiles.a.budget, undefined, 'no active profile leaves the draft alone')
+  assert.equal(withBudget(draft, 'huge').profiles.a.budget, 'huge', 'a non-standard budget value is kept as given')
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.ok(dicts.en.budgetRowTitle.length > 0 && dicts.zh.budgetRowTitle.length > 0, 'both dictionaries carry budgetRowTitle')
+})
+
+test('withBudget leaves the draft alone when no profile is active, even one named undefined', () => {
+  const { withBudget } = loadClient().module.helpers
+  const draft = { version: 2, profiles: { undefined: { routes: {} } } }
+  const frozen = plain(draft)
+  assert.deepEqual(
+    plain(withBudget(draft, 'small')),
+    frozen,
+    'no active profile means no profile takes a budget',
+  )
+  assert.deepEqual(plain(draft), frozen, 'the draft is not mutated')
 })
 
 test('route validity mirrors the authorized catalog', () => {
@@ -609,7 +667,7 @@ const USER_CONFIG = {
   profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
 }
 
-function userFileFetch({ config = USER_CONFIG, projects = [], failProject, routes = [CATALOG_ROUTE] } = {}) {
+function userFileFetch({ config = USER_CONFIG, projects = [], failProject, routes = [CATALOG_ROUTE], sourceVersion = 2 } = {}) {
   const requests = []
   const puts = []
   let disk = config
@@ -618,7 +676,7 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject, route
     path: '/home/.dsh/pstack-models.json',
     exists: true,
     config: disk,
-    sourceVersion: 2,
+    sourceVersion,
     error: null,
     envOverride: null,
     effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
@@ -2100,4 +2158,556 @@ test('every role renders once as a card row with its raw slug', () => {
     .map(node => node.children.join(''))
   assert.equal(slugs.length, ROLE_ORDER.length)
   assert.deepEqual([...slugs].sort(), [...ROLE_ORDER].sort())
+})
+
+const COMPACT_CONFIG = {
+  version: 2,
+  activeProfile: 'large',
+  profiles: {
+    large: {
+      budget: 'large',
+      routes: {
+        'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' },
+        'arena runners': [
+          { provider: 'p', model: 'm', reasoning_effort: 'high' },
+          { provider: 'p', model: 'm' },
+          'inherit-parent',
+        ],
+        'how explorer': 'inherit-parent',
+      },
+    },
+  },
+}
+
+function mountCompact(fetch, stubs = {}) {
+  return mountModelsPage({ fetch: fetch.impl, confirm: () => true, surface: 'settings', ...stubs })
+}
+
+function roleHead(page, role) {
+  return findElements(page.tree(), node => node.type === 'button' && typeof node.props['aria-expanded'] === 'boolean')
+    .find(node => findElements(node, child => String(child.props.className ?? '').includes('pstack-models-cRoleSlug')
+      && child.children.join('') === role).length > 0)
+}
+
+function openRoleHeads(page) {
+  return findElements(page.tree(), node => node.type === 'button' && node.props['aria-expanded'] === true)
+}
+
+function budgetSelect(page) {
+  return selectByLabel(page.tree(), 'budgetRowTitle')
+}
+
+function activeProfileSelect(page) {
+  return selectByLabel(page.tree(), 'activeProfileRowTitle')
+}
+
+function compactPath(page) {
+  return findElements(page.tree(), node => node.props.className === 'pstack-models-footPath')[0].children.join('')
+}
+
+function manageTrigger(page, label) {
+  const set = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-cBtnSet'))[0]
+  return findElements(set, node => node.type === 'button' && node.children.join('') === label)[0]
+}
+
+function manageRowButtons(page) {
+  const row = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-cManageRow'))[0]
+  return findElements(row, node => node.type === 'button')
+}
+
+function compactChips(page) {
+  return findElements(page.tree(), node => String(node.props.className ?? '').split(/\s+/).includes('pstack-models-cChip'))
+}
+
+function compactCssBlock() {
+  const marker = 'const CSS = `'
+  const start = source.indexOf(marker) + marker.length
+  assert.ok(start > marker.length, 'client.js carries the CSS template')
+  return source.slice(start, source.indexOf('\n`', start))
+}
+
+function cssDeclarations(css, selector) {
+  const pattern = new RegExp(`${selector.replace(/\./g, '\\.')}(?![\\w-])\\{([^}]*)\\}`)
+  const match = css.match(pattern)
+  assert.ok(match, `the stylesheet defines ${selector}`)
+  return Object.fromEntries(match[1].split(';').filter(Boolean).map(decl => {
+    const [name, ...value] = decl.split(':')
+    return [name.trim(), value.join(':').trim()]
+  }))
+}
+
+test('the compact view renders the profile card and every role row with seat chips', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  assert.equal(
+    findElements(page.tree(), node => node.props.className === 'pstack-models-pageTitle' && node.children.join('') === 'settingsNav').length,
+    1,
+    'the compact page carries the settings heading',
+  )
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-scopeButton')).length,
+    0,
+    'the compact view renders no scope bar',
+  )
+  assert.equal(activeProfileSelect(page).props.value, 'large')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large'])
+  assert.equal(budgetSelect(page).props.value, 'large')
+  for (const label of ['newProfile', 'renameProfile', 'deleteProfile']) {
+    assert.ok(manageTrigger(page, label), `the ${label} trigger renders`)
+  }
+  const heads = findElements(page.tree(), node => typeof node.props['aria-expanded'] === 'boolean')
+  assert.equal(heads.length, ROLE_ORDER.length, 'one expandable row per role')
+  assert.equal(openRoleHeads(page).length, 0, 'every row starts collapsed')
+  const badges = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-cSeatsBadge'))
+    .map(node => node.children.join(''))
+  assert.deepEqual(badges, ['3 seatCount', '1 seatCount', '1 seatCount'], 'every panel role carries a seat badge')
+  const numbered = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-cChipNo'))
+    .map(node => node.children.join(''))
+  assert.deepEqual(numbered, ['1', '2', '3', '1', '1'], 'panel seats render numbered chips, all three arena seats included')
+  assert.ok(
+    compactChips(page).some(node => node.children.join('') === 'm · high'),
+    'a route chip shows model and effort',
+  )
+  assert.ok(
+    compactChips(page).some(node => node.children.join('') === 'inheritRoute'),
+    'an inherited route shows the inherit chip',
+  )
+  assert.equal(
+    compactChips(page).find(node => node.children.join('') === 'inheritRoute').props.className,
+    'pstack-models-cChip pstack-models-cChipInherit',
+    'the inherit chip carries the inherit style',
+  )
+  assert.equal(
+    compactChips(page).find(node => node.children.join('') === 'm · high').props.className,
+    'pstack-models-cChip',
+    'a plain route chip stays unmodified',
+  )
+  assert.equal(compactPath(page), '/home/.dsh/pstack-models.json', 'the footer shows the file path')
+  const idleActions = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footActions'))[0]
+  assert.ok(String(idleActions.props.className).includes('pstack-models-footIdle'), 'the clean footer mutes its buttons')
+  assert.equal(buttonByText(page.tree(), 'restoreButton').props.disabled, false)
+  assert.equal(buttonByText(page.tree(), 'save').props.disabled, true, 'a clean draft cannot save')
+  page.unmount()
+
+  const malformed = userFileFetch({
+    config: { ...COMPACT_CONFIG, profiles: { large: { ...COMPACT_CONFIG.profiles.large, routes: { ...COMPACT_CONFIG.profiles.large.routes, 'swarm workers': 5 } } } },
+  })
+  const brokenPage = mountCompact(malformed)
+  await brokenPage.settle()
+  assert.ok(
+    compactChips(brokenPage).some(node => String(node.props.className).includes('pstack-models-cChipMuted')
+      && node.children.join('') === 'invalidRoute'),
+    'a malformed route falls back to a muted chip',
+  )
+  brokenPage.unmount()
+})
+
+test('a collapsed compact role row surfaces the validation tags of its active-profile routes', async () => {
+  const broken = userFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'gone' } } } } },
+  })
+  const page = mountCompact(broken)
+  await page.settle()
+  assert.equal(openRoleHeads(page).length, 0, 'every row starts collapsed')
+  assert.equal(
+    findElements(page.tree(), node => node.props.className === 'pstack-models-cBody').length,
+    0,
+    'no expanded body hides the feedback',
+  )
+  assert.equal(buttonByText(page.tree(), 'save').props.disabled, true, 'the invalid active route disables the save')
+  const tags = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-tagError'))
+    .map(node => node.children.join(''))
+  assert.ok(tags.includes('invalidRoute'), 'the collapsed row shows the issue tag near the row')
+  page.unmount()
+
+  const okPage = mountCompact(userFileFetch())
+  await okPage.settle()
+  assert.equal(
+    findElements(okPage.tree(), node => String(node.props.className ?? '').includes('pstack-models-tagError')).length,
+    0,
+    'a valid active profile shows no issue tag',
+  )
+  okPage.unmount()
+})
+
+test('a version-1 migration file renders an enabled save without the idle mute', async () => {
+  const page = mountCompact(userFileFetch({ sourceVersion: 1 }))
+  await page.settle()
+  assert.equal(buttonByText(page.tree(), 'save').props.disabled, false, 'the migration state enables the save')
+  const actions = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footActions'))[0]
+  assert.ok(
+    !String(actions.props.className).includes('pstack-models-footIdle'),
+    'an enabled save drops the idle mute',
+  )
+  page.unmount()
+})
+
+test('the compact role name column flexes so the seat badge never clips', () => {
+  const css = compactCssBlock()
+  const text = cssDeclarations(css, '.pstack-models-cRoleText')
+  assert.equal(text.flex, '0 1 auto', 'the name column sizes to its content and shrinks when squeezed')
+  assert.equal(text.width, undefined, 'the name column carries no fixed width that clips the badge')
+  assert.equal(text['min-width'], '0', 'the name column may give up space to the route column')
+  const name = cssDeclarations(css, '.pstack-models-cRoleName')
+  assert.equal(name.overflow, undefined, 'the name row itself never clips its badge')
+  assert.equal(name['white-space'], 'nowrap', 'the name stays on one line')
+  const nameText = cssDeclarations(css, '.pstack-models-cRoleNameText')
+  assert.equal(nameText.overflow, 'hidden', 'only the name text clips')
+  assert.equal(nameText['text-overflow'], 'ellipsis', 'the clipped name text shows an ellipsis')
+  assert.equal(nameText['min-width'], '0', 'the name text absorbs the squeeze before the badge does')
+  assert.equal(cssDeclarations(css, '.pstack-models-cSeatsBadge').flex, 'none', 'the badge never shrinks')
+  assert.equal(cssDeclarations(css, '.pstack-models-cRoute').flex, 'none', 'the route column keeps its full size')
+})
+
+test('the compact role head renders the badge as a sibling of the wrapped name text', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const heads = findElements(page.tree(), node => node.type === 'button' && typeof node.props['aria-expanded'] === 'boolean')
+  assert.equal(heads.length, ROLE_ORDER.length, 'one name row per role')
+  const panelRoles = new Set(['arena runners', 'arena cross-judge pool', 'interrogate reviewers'])
+  for (const head of heads) {
+    const slug = findElements(head, node => String(node.props.className ?? '').includes('pstack-models-cRoleSlug'))[0].children.join('')
+    const row = findElements(head, node => String(node.props.className ?? '').split(/\s+/).includes('pstack-models-cRoleName'))[0]
+    const [text, badge] = row.children
+    assert.equal(text.props.className, 'pstack-models-cRoleNameText', `the ${slug} name text is a shrinkable item`)
+    assert.equal(
+      badge === null ? null : badge.props.className,
+      panelRoles.has(slug) ? 'pstack-models-cSeatsBadge' : null,
+      `the ${slug} badge sits beside the name text`,
+    )
+  }
+  page.unmount()
+})
+
+test('the sticky footer consumes the scroll padding and bleeds only the column padding', () => {
+  const css = compactCssBlock()
+  assert.equal(
+    cssDeclarations(css, '.pstack-models-compact')['margin-bottom'],
+    '-24px',
+    'the compact root extends into the scroll container bottom padding',
+  )
+  const foot = cssDeclarations(css, '.pstack-models-foot')
+  assert.equal(foot.position, 'sticky', 'the footer sticks above the scrolled content')
+  assert.equal(foot.bottom, '-24px', 'the sticky inset cancels the scroll padding so the footer pins flush')
+  const media = css.slice(css.indexOf('@media (max-width:767px)'))
+  assert.ok(media.startsWith('@media (max-width:767px)'), 'the narrow layout block exists')
+  const narrow = cssDeclarations(media, '.pstack-models-foot')
+  assert.equal(narrow['margin-inline'], '-16px', 'the narrow settings column bleeds its own 16px padding')
+  assert.equal(narrow['padding-inline'], '16px', 'the narrow footer padding matches the column padding')
+})
+
+test('a role row expands its editor, a second click collapses it, and one row stays open', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: providerColumn'), undefined, 'collapsed rows hide their editors')
+  roleHead(page, 'bug-fix').props.onClick()
+  await page.settle()
+  assert.equal(roleHead(page, 'bug-fix').props['aria-expanded'], true)
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: providerColumn').props.value, 'p')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: modelColumn').props.value, 'm')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'high')
+  assert.equal(openRoleHeads(page).length, 1)
+
+  roleHead(page, 'arena runners').props.onClick()
+  await page.settle()
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: providerColumn'), undefined, 'opening a second role closes the first')
+  assert.equal(selectByLabel(page.tree(), 'arena runners: providerColumn').props.value, 'p', 'seat 1 keeps the accessible name of the wide page')
+  assert.equal(selectByLabel(page.tree(), 'seatLabel 2: providerColumn').props.value, 'p', 'seat 2 renders its own editor')
+  assert.equal(selectByLabel(page.tree(), 'seatLabel 3: providerColumn'), undefined, 'an inherited seat hides its selects')
+  assert.ok(
+    findElements(page.tree(), node => node.type === 'button' && node.props['aria-label'] === 'seatLabel 3: customRoute')[0],
+    'an inherited seat offers the Custom button',
+  )
+  assert.ok(
+    findElements(page.tree(), node => node.type === 'button' && node.props['aria-label'] === 'seatLabel 2: removeSeat')[0],
+    'panel seats offer their remove button',
+  )
+  const addSeat = findElements(page.tree(), node => node.type === 'button' && node.children.join('') === '＋ addSeat')[0]
+  assert.equal(addSeat.props.disabled, true, 'the seat limit disables the add-seat button')
+  assert.equal(addSeat.props.title, 'seatLimitTitle')
+
+  roleHead(page, 'arena runners').props.onClick()
+  await page.settle()
+  assert.equal(openRoleHeads(page).length, 0, 'the second click collapses the row')
+  assert.equal(selectByLabel(page.tree(), 'arena runners: providerColumn'), undefined)
+  page.unmount()
+})
+
+test('a budget change marks the draft dirty and the save PUTs the new budget', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  choose(budgetSelect(page), 'medium')
+  await page.settle()
+  assert.equal(budgetSelect(page).props.value, 'medium')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footDirty'))[0],
+    'the budget edit marks the draft dirty',
+  )
+  assert.equal(
+    String(findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footActions'))[0].props.className)
+      .includes('pstack-models-footIdle'),
+    false,
+    'the dirty footer unmutes its buttons',
+  )
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.puts.length, 1)
+  assert.equal(fetch.puts[0].scope, 'user', 'the compact save always writes user scope')
+  assert.equal(fetch.puts[0].project, undefined)
+  assert.equal(fetch.puts[0].config.profiles.large.budget, 'medium')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save reports success')
+
+  choose(budgetSelect(page), '')
+  await page.settle()
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footDirty')).length,
+    1,
+    'clearing the budget marks the draft dirty again',
+  )
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.puts.length, 2)
+  assert.equal(Object.hasOwn(fetch.puts[1].config.profiles.large, 'budget'), false, 'the unset pick removes the key')
+  assert.equal(saveButton(page).props.disabled, true, 'the saved draft is clean again')
+  page.unmount()
+})
+
+test('the compact budget select disables while no profile is active and enables when one is', async () => {
+  const fetch = userFileFetch({ config: { version: 2, profiles: { large: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'no profile is active on load')
+  assert.equal(budgetSelect(page).props.disabled, true, 'the budget select disables without an active profile')
+  page.unmount()
+
+  const activePage = mountCompact(userFileFetch({ config: COMPACT_CONFIG }))
+  await activePage.settle()
+  assert.equal(activeProfileSelect(activePage).props.value, 'large', 'a profile is active on load')
+  assert.equal(budgetSelect(activePage).props.disabled, false, 'the budget select enables with an active profile')
+  activePage.unmount()
+})
+
+test('the compact active-profile select renders a truthful disabled placeholder when no profile is active', async () => {
+  const fetch = userFileFetch({ config: { version: 2, profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
+  const select = activeProfileSelect(page)
+  assert.equal(select.props.value, NO_ACTIVE_PROFILE, 'the select value carries the sentinel without an active profile')
+  const [placeholder, ...profiles] = select.children
+  assert.equal(placeholder.props.value, select.props.value, 'the select value matches the selected placeholder option')
+  assert.equal(placeholder.props.value, NO_ACTIVE_PROFILE, 'the placeholder value is a sentinel no real name can collide with')
+  assert.equal(placeholder.props.disabled, true, 'the placeholder option is disabled')
+  assert.equal(placeholder.children.join(''), 'noActiveProfile', 'the placeholder shows the localized no-active message')
+  assert.deepEqual(profiles.map(option => option.props.value), ['large', 'cheap'], 'the real profiles follow the placeholder')
+
+  choose(select, NO_ACTIVE_PROFILE)
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'the placeholder value never switches the profile')
+  choose(activeProfileSelect(page), 'gone')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'a name outside the profiles never switches the profile')
+
+  choose(activeProfileSelect(page), 'cheap')
+  await page.settle()
+  const picked = activeProfileSelect(page)
+  assert.equal(picked.props.value, 'cheap', 'picking a real profile activates it')
+  assert.deepEqual(picked.children.map(option => option.props.value), ['large', 'cheap'], 'the placeholder disappears once a profile is active')
+  assert.equal(budgetSelect(page).props.disabled, false, 'the pick enables the budget editor')
+  page.unmount()
+})
+
+test('a deleted active profile leaves the placeholder and one pick reactivates the remaining profile', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
+  manageTrigger(page, 'deleteProfile').props.onClick()
+  await page.settle()
+  let select = activeProfileSelect(page)
+  assert.equal(select.props.value, NO_ACTIVE_PROFILE, 'the deleted profile leaves the placeholder selected')
+  assert.deepEqual(select.children.map(option => option.props.value), [NO_ACTIVE_PROFILE, 'cheap'], 'the placeholder heads the option list')
+  assert.equal(select.children[0].props.disabled, true, 'the placeholder stays disabled after the delete')
+
+  choose(select, 'cheap')
+  await page.settle()
+  select = activeProfileSelect(page)
+  assert.equal(select.props.value, 'cheap', 'picking the remaining profile activates it')
+  assert.deepEqual(select.children.map(option => option.props.value), ['cheap'], 'the placeholder is gone while a profile is active')
+  page.unmount()
+})
+
+test('the compact manage row creates, renames, and deletes profiles inline', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  assert.equal(nameInput(), undefined, 'no inline row before a manage trigger')
+
+  manageTrigger(page, 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'profile', 'the new flow prefills the next free name')
+  nameInput().props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  manageRowButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheap'])
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the created profile becomes active')
+  assert.equal(nameInput(), undefined, 'the inline row closes after success')
+
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'cheap', 'the rename flow prefills the active name')
+  nameInput().props.onChange({ target: { value: 'cheaper' } })
+  await page.settle()
+  manageRowButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheaper'])
+  assert.equal(activeProfileSelect(page).props.value, 'cheaper')
+
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  nameInput().props.onChange({ target: { value: '' } })
+  await page.settle()
+  manageRowButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => node.props.role === 'alert' && node.children.join('') === 'nameBlank')[0],
+    'a blank name keeps the row open with its issue',
+  )
+  manageRowButtons(page)[1].props.onClick()
+  await page.settle()
+  assert.equal(nameInput(), undefined, 'cancel closes the inline row')
+
+  manageTrigger(page, 'deleteProfile').props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['deleteProfileConfirm'], 'the delete asks with the localized message')
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'the deleted profile leaves the placeholder')
+  assert.equal(openRoleHeads(page).length + findElements(page.tree(), node => typeof node.props['aria-expanded'] === 'boolean').length, 0, 'no role rows without a profile')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-noActive'))[0],
+    'the no-active-profile message shows',
+  )
+  page.unmount()
+})
+
+test('the compact select activates an existing blank-name profile and keeps the placeholder distinct', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'ok', profiles: { ok: { routes: {} }, '': { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  assert.deepEqual(
+    activeProfileSelect(page).children.map(option => option.props.value),
+    ['ok', ''],
+    'the blank name stays a real selectable option beside its siblings',
+  )
+  choose(activeProfileSelect(page), '')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, '', 'the blank-name profile activates through the select')
+  assert.equal(budgetSelect(page).props.disabled, false, 'the activation enables the budget editor for the blank-name profile')
+  page.unmount()
+
+  const noneActive = userFileFetch({ config: { version: 2, profiles: { '': { routes: {} }, ok: { routes: {} } } } })
+  const nonePage = mountCompact(noneActive)
+  await nonePage.settle()
+  const { NO_ACTIVE_PROFILE } = nonePage.module.helpers
+  const select = activeProfileSelect(nonePage)
+  assert.equal(select.props.value, NO_ACTIVE_PROFILE, 'the placeholder state shows the sentinel, never the "" name')
+  assert.equal(select.children[0].props.value, NO_ACTIVE_PROFILE, 'the placeholder option carries the sentinel value')
+  assert.equal(select.children[0].props.disabled, true, 'the placeholder option stays disabled')
+  choose(select, '')
+  await nonePage.settle()
+  assert.equal(activeProfileSelect(nonePage).props.value, '', 'a real blank-name profile still activates from the placeholder state')
+  nonePage.unmount()
+})
+
+test('a profile pick closes the inline manage row and clears its validation alert', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: '' } })
+  await page.settle()
+  manageRowButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => node.props.role === 'alert' && node.children.join('') === 'nameBlank')[0],
+    'the blank confirm keeps the row open with its alert',
+  )
+  choose(activeProfileSelect(page), 'cheap')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the pick switches the active profile')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input').length,
+    0,
+    'the pick closes the manage row',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.props.role === 'alert' && String(node.props.className ?? '').includes('pstack-models-nameIssue')).length,
+    0,
+    'the pick clears the stale validation alert',
+  )
+  page.unmount()
+})
+
+test('a confirmed restore closes the inline manage flow so it cannot confirm a generated name', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  nameInput().props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+  choose(budgetSelect(page), 'medium')
+  await page.settle()
+  buttonByText(page.tree(), 'restoreButton').props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['reloadConfirm'], 'the restore asks with the localized message')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input').length,
+    0,
+    'the restore closes the in-progress manage row',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.props.role === 'alert' && String(node.props.className ?? '').includes('pstack-models-nameIssue')).length,
+    0,
+    'the restore clears the manage alert',
+  )
+  assert.equal(activeProfileSelect(page).props.value, 'large', 'the restore keeps the active profile unchanged')
+  assert.equal(budgetSelect(page).props.value, 'large', 'the restore drops the budget edit')
+  manageTrigger(page, 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'profile', 'the next inline flow starts from the reset free name')
+  page.unmount()
+})
+
+test('the compact view stays on the user file and follows the main-view session', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG, projects: [{ path: '/proj', title: 'proj' }] })
+  const page = mountCompact(fetch)
+  await page.settle()
+  assert.equal(compactPath(page), '/home/.dsh/pstack-models.json', 'the bootstrap does not switch the compact view to the project file')
+  assert.ok(
+    fetch.requests.length > 0 && fetch.requests.every(request => !request.includes('project=')),
+    'no request names a project',
+  )
+  page.unmount()
+
+  const useSessions = selector => selector({
+    byId: { 'session-1': { id: 'session-1', cwd: '/work', retainedBy: { mainView: 1 } } },
+  })
+  fetch.requests.length = 0
+  const sessionPage = mountCompact(fetch, { useSessions })
+  await sessionPage.settle()
+  assert.ok(
+    fetch.requests.length > 0 && fetch.requests.every(request => request.includes('session=session-1') && request.includes('cwd=%2Fwork')),
+    'the compact section asks for the main-view session and its cwd',
+  )
+  sessionPage.unmount()
 })

@@ -7,7 +7,7 @@ This repository is a fork of [`pstack/`](https://github.com/cursor/plugins/tree/
 - Upstream monorepo commit: `c6a1d764ee9eb0308ee099e17c04e566c76128b9`
 - Split pstack commit: `8f59e98e88c938113ce4d31ac5d2455858b73ccc`
 - Upstream pstack version: `0.15.51`
-- This package version: `0.15.51-dsh.1`
+- This package version: `0.15.51-dsh.2`
 
 ## Fork-only files
 

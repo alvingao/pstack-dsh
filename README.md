@@ -82,7 +82,7 @@ DSH authorizes child routes per session. To let pstack use GLM, a gateway, or an
 3. Run `/setup-pstack`. It calls `list_subagent_models`, asks for a `large`/`medium`/`small` reasoning budget, and writes one route per role to `.dsh/pstack-models.json` (or the user-wide file).
 4. pstack reads that file on the next skill load. Every role route is listed in the loaded skill, and each `subagent` call passes `provider`, `model`, and `reasoning_effort` together. `inherit-parent` means omit all three.
 
-The route file is version 2. It holds named profiles; each profile carries its own `budget` and `routes`, and one profile is `activeProfile`. Open the **Configure** page on the **Plugins → pstack** row to edit profiles, switch the active profile, or change routes without a conversation. `/setup-pstack` writes the same file.
+The route file is version 2. It holds named profiles; each profile carries its own `budget` and `routes`, and one profile is `activeProfile`. Open the **Configure** page on the **Plugins → pstack** row to edit profiles, switch the active profile, or change routes without a conversation. The same editor also opens in DSH Settings under **pstack models**, editing the user-wide `~/.dsh/pstack-models.json` only. `/setup-pstack` writes the same file.
 
 The Configure page keeps an unsaved draft in the browser tab's `sessionStorage`, keyed by the file path. Return to the same file in that tab and the draft is offered back. Close the tab and the draft is gone.
 
