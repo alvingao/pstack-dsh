@@ -5,13 +5,18 @@
  * and the per-session `/pstack-mode` toggle. Every loaded skill carries the DSH
  * harness mapping and the current role routes, so a skill invoked with `/name`
  * or through DSH's `skill` tool works without the reader having to remember
- * Cursor's vocabulary.
+ * Cursor's vocabulary. When a web server is present, it also serves the
+ * `/pstack/api/models` JSON API behind the Plugins → pstack Configure page.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { discoverSkills, parseFrontmatter } from './lib/skills.js'
-import { renderRoutes, routesFile } from './lib/routes.js'
+import { MODELS_API_PATH, handleModelsApi } from './lib/models-api.js'
+import { authorizedCatalog, optionalService, readConfig, writeConfig } from './lib/models.js'
+import { renderRoutes, routesFile, workspaceRoutesFile } from './lib/routes.js'
 import { installMode } from './lib/mode.js'
 import { installWorktreeGuard } from './lib/worktree-guard.js'
 
@@ -22,6 +27,8 @@ export const name = 'pstack'
 export const inject = ['skills']
 
 const PROVIDER = 'pstack'
+
+const MAX_MODELS_BODY_BYTES = 1024 * 1024
 
 function renderHeader(root) {
   return [
@@ -61,8 +68,113 @@ function createProvider(root) {
   return { provider, warnings }
 }
 
+function listWorkspaces(ctx) {
+  const registry = optionalService(ctx, 'workspaceRegistry')
+  if (typeof registry?.list !== 'function') return []
+  try {
+    const workspaces = registry.list()
+    if (!Array.isArray(workspaces)) return []
+    return workspaces
+      .filter(workspace => typeof workspace?.path === 'string' && workspace.path !== '')
+      .map(workspace => ({ path: workspace.path, title: typeof workspace.title === 'string' ? workspace.title : workspace.path }))
+  } catch {
+    return []
+  }
+}
+
 /**
- * Mount the pstack skill provider and the sticky mode toggle.
+ * The route one live session holds, read from `ctx.agents` the same way
+ * `list_subagent_models` reads the calling agent.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {string | undefined} session - the session id the request names.
+ */
+function sessionRouteOf(ctx, session) {
+  if (typeof session !== 'string' || session === '') return undefined
+  const agents = optionalService(ctx, 'agents')
+  if (typeof agents?.get !== 'function') return undefined
+  try {
+    return agents.get(session)?.model?.current?.() ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function createModelsDeps(ctx) {
+  return {
+    readConfig,
+    writeConfig,
+    catalog: session => authorizedCatalog(ctx, { sessionRoute: sessionRouteOf(ctx, session) }),
+    projects: () => listWorkspaces(ctx),
+    envOverride: () => process.env.PSTACK_DSH_ROUTES || null,
+    projectFile: project => workspaceRoutesFile(project),
+    userFile: () => join(homedir(), '.dsh', 'pstack-models.json'),
+    exists: path => existsSync(path),
+    isDirectory: path => {
+      try {
+        return statSync(path).isDirectory()
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(payload))
+}
+
+function readBodyText(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', chunk => {
+      size += chunk.length
+      if (size > MAX_MODELS_BODY_BYTES) {
+        req.destroy()
+        reject(new Error(`request body exceeds ${MAX_MODELS_BODY_BYTES} bytes`))
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => { resolve(Buffer.concat(chunks).toString('utf8')) })
+    req.on('error', reject)
+  })
+}
+
+async function serveModelsApi(req, res, deps) {
+  try {
+    const body = req.method === 'PUT' ? await readBodyText(req) : undefined
+    const result = await handleModelsApi({ method: req.method, url: req.url, body }, deps)
+    sendJson(res, result.status, result.body)
+  } catch (error) {
+    sendJson(res, 500, { error: { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) } })
+  }
+}
+
+/**
+ * Mount the models settings API on the web server, when one is available.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ */
+function installModelsApi(ctx) {
+  ctx.inject(['webServer'], scoped => {
+    const webServer = scoped?.webServer
+    if (webServer === undefined || typeof webServer.register !== 'function') return undefined
+    const deps = createModelsDeps(scoped)
+    const route = {
+      kind: 'exact',
+      path: MODELS_API_PATH,
+      handler: (req, res) => serveModelsApi(req, res, deps),
+    }
+    const dispose = webServer.register(route)
+    return () => {
+      dispose()
+    }
+  })
+}
+
+/**
+ * Mount the pstack skill provider, the sticky mode toggle, and the models API.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
@@ -75,4 +187,5 @@ export function apply(ctx) {
   ctx.skills.registerProvider(() => provider)
   installMode(ctx, { root, routes: cwd => renderRoutes(routesFile(cwd)) })
   installWorktreeGuard(ctx)
+  installModelsApi(ctx)
 }

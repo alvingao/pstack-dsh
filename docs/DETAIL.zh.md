@@ -8,7 +8,8 @@ pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它�
 
 - `/poteto-mode <任务>`：把任务匹配到一个 playbook，并按步骤需要运行其他技能。
 - `/pstack-mode on`：让 poteto-mode 在本会话每轮生效；`/pstack-mode status` 查看状态，`/pstack-mode off` 关闭。resume 和 fork 后状态保留。
-- `/setup-pstack`：发现 DSH 授权的模型路由，询问推理预算，并写入 `.dsh/pstack-models.json` 或用户级 `~/.dsh/pstack-models.json`。
+- `/setup-pstack`：发现 DSH 授权的模型路由，询问推理预算，并把命名 profile 写入 `.dsh/pstack-models.json` 或用户级 `~/.dsh/pstack-models.json`。
+- **Plugins → pstack** 行的 **Configure** 页面编辑同一份 profile，切换激活的 profile，并按会话的授权目录校验路由。未保存的草稿保存在标签页的 sessionStorage 中，在同一标签页里再次打开同一文件时会恢复。
 - `/poteto-help`：把问题路由到正确的技能、playbook 或指南页面。
 - 所有内置技能都可以用 `/name` 调用；模型也可以直接读取 `<pstack-root>/skills/<name>/SKILL.md`。
 

@@ -8,7 +8,8 @@ pstack is poteto's engineering methodology for coding agents. This plugin ports 
 
 - `/poteto-mode <task>` matches the task to one playbook and runs the other skills as its steps need them.
 - `/pstack-mode on` keeps poteto-mode on for every turn in the session; `/pstack-mode status` reports it; `/pstack-mode off` stops it. State survives resume and fork.
-- `/setup-pstack` discovers the model routes DSH authorizes, asks for a reasoning budget, and writes `.dsh/pstack-models.json` or the user-wide `~/.dsh/pstack-models.json`.
+- `/setup-pstack` discovers the model routes DSH authorizes, asks for a reasoning budget, and writes named profiles to `.dsh/pstack-models.json` or the user-wide `~/.dsh/pstack-models.json`.
+- The **Configure** page on the **Plugins → pstack** row edits the same profiles, switches the active profile, and validates routes against the session's authorized catalog. An unsaved draft is kept in the tab's sessionStorage and offered back when the same file opens again in that tab.
 - `/poteto-help` routes a question to the right skill, playbook, or guide page.
 - Every bundled skill is available as `/name`; the model can also read `<pstack-root>/skills/<name>/SKILL.md`.
 
