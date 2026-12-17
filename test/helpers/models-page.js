@@ -58,7 +58,9 @@ function arrayEqual(a, b) {
 
 /**
  * Mount the models page with stubbed `fetch` and `confirm`.
- * @param {{ fetch?: Function, confirm?: (message: string) => boolean, useSessions?: Function }} [stubs]
+ * `stubs.surface: 'settings'` mounts the `settings.section` component (the
+ * compact view) instead of the `plugins.row.config` page.
+ * @param {{ fetch?: Function, confirm?: (message: string) => boolean, useSessions?: Function, surface?: string }} [stubs]
  */
 export function mountModelsPage(stubs = {}) {
   const confirmCalls = []
@@ -228,15 +230,23 @@ export function mountModelsPage(stubs = {}) {
       const dispose = fn()
       return typeof dispose === 'function' ? dispose : undefined
     },
-    locale: { register: () => () => {} },
+    locale: { register: () => () => {}, bind: () => key => key },
     slots: {
       inject(owner, install) { install() },
       register(options, page) { registrations.push({ options, page }) },
     },
   }
   module.apply(ctx)
-  component = registrations[0].page
-  props = { t: key => key, view: 'page', ...(stubs.useSessions === undefined ? {} : { useSessions: stubs.useSessions }) }
+  const surface = stubs.surface === 'settings'
+    ? registrations.find(entry => entry.options.name === 'settings.section')
+    : registrations.find(entry => entry.options.name === 'plugins.row.config')
+  if (!surface) throw new Error(`no registration for surface ${stubs.surface ?? 'plugins'}`)
+  component = surface.page
+  props = {
+    t: key => key,
+    ...(stubs.surface === 'settings' ? {} : { view: 'page' }),
+    ...(stubs.useSessions === undefined ? {} : { useSessions: stubs.useSessions }),
+  }
   render()
 
   /** Flush scheduled renders and settled promises. */
