@@ -1,6 +1,6 @@
 {
   "name": "@tanyun/pstack-dsh",
-  "version": "0.15.51-dsh.1",
+  "version": "0.15.51-dsh.2",
   "description": "poteto's pstack, ported to DeepSeek Harness: rigorous agent workflows, 61 skills, 23 playbooks, and a per-session sticky mode.",
   "type": "module",
   "main": "index.js",
