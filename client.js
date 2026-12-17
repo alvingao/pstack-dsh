@@ -128,7 +128,6 @@ window.__ModuleLoader__.load({
       return { ...draft, activeProfile: undefined, profiles }
     }
 
-    /** Write or clear the active profile's reasoning budget; an empty pick removes the key. */
     function withBudget(draft, budget) {
       const name = draft.activeProfile
       const profile = draft.profiles[name]
@@ -725,7 +724,6 @@ window.__ModuleLoader__.load({
 .pstack-models-footerActions{display:flex;gap:8px;flex:none;}
 .pstack-models-applyHint{margin:8px 0 0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
 .pstack-models-srOnly{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
-/* ---- compact settings section: every rule is scoped to .pstack-models-compact ---- */
 .pstack-models-compact{display:block;padding-top:8px;}
 .pstack-models-pageTitle{margin:0;font-size:17px;font-weight:600;line-height:1.4;color:var(--dsw-alias-label-primary);}
 .pstack-models-compact .pstack-models-notices{margin:10px 0 0;}
@@ -924,9 +922,7 @@ window.__ModuleLoader__.load({
           if (!bootstrapped.current) {
             bootstrapped.current = true
             // The server resolved this project from the forwarded session
-            // cwd, so the default follows the session's workspace. The
-            // compact settings section always edits the user file; it keeps
-            // the session cwd only for the shadowedBy computation.
+            // cwd, so the default follows the session's workspace.
             if (!compact && scope === 'user' && project === null && typeof body.openProject === 'string' && body.openProject !== '') {
               setProject(body.openProject)
               if (body.effective?.scope === 'project') setScope('project')
@@ -1169,8 +1165,6 @@ window.__ModuleLoader__.load({
         }
         await refresh()
       }
-
-      // --- compact settings section handlers ---
 
       function onToggleRole(role) {
         setOpenRole(current => current === role ? null : role)
@@ -1603,7 +1597,6 @@ window.__ModuleLoader__.load({
           }, saving ? t('saving') : t('save'))))
     }
 
-    /** The footer status line for a save state, or null when the footer shows none. */
     function saveStatus(t, saveState) {
       if (saveState === null) return null
       if (saveState.kind === 'saving') return { text: t('saving'), className: 'pstack-models-statusLine', role: 'status' }
@@ -1616,7 +1609,6 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    /** The Settings panel section: the same ModelsForm in its compact presentation. */
     function SettingsModelsSection({ t, useSessions }) {
       const session = typeof useSessions === 'function' ? useSessions(selectMainViewSession) : null
       return h(ModelsForm, {
@@ -1627,7 +1619,6 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** The nav icon for the pstack models settings section (a 16px inline SVG). */
     function SettingsSectionIcon({ size, active }) {
       return h('svg', {
         width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
@@ -1640,7 +1631,6 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M2 11l6 3.2L14 11' }))
     }
 
-    /** The collapsed route chip's text and style, robust to malformed routes. */
     function routeChip(t, value) {
       if (value === undefined || value === INHERIT) return { text: t('inheritRoute'), modifier: null }
       if (!isRouteObject(value)) return { text: t('invalidRoute'), modifier: 'pstack-models-cChipMuted' }

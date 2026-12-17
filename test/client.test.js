@@ -2148,8 +2148,6 @@ test('every role renders once as a card row with its raw slug', () => {
   assert.deepEqual([...slugs].sort(), [...ROLE_ORDER].sort())
 })
 
-// --- the compact settings section ---
-
 const COMPACT_CONFIG = {
   version: 2,
   activeProfile: 'large',
