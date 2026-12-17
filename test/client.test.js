@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
-import { ROLE_ORDER, SEAT_LIMITS } from '../lib/models.js'
+import { handleModelsApi } from '../lib/models-api.js'
+import { ROLE_ORDER, SEAT_LIMITS, readConfig, writeConfig } from '../lib/models.js'
+import { routesFile } from '../lib/routes.js'
 import { mountModelsPage, selectByLabel, choose, createSessionStorage } from './helpers/models-page.js'
+import { withEnv } from './helpers/env.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
@@ -1284,6 +1289,78 @@ test('the page opens on the project file when that file wins', async () => {
   assert.deepEqual(profileNames(page), ['proj'])
   assert.equal(pagePath(page), '/proj/.dsh/pstack-models.json')
   page.unmount()
+})
+
+function sessionCwdDeps({ projects, userFile }) {
+  return {
+    readConfig,
+    writeConfig,
+    catalog: { selectionEnabled: true, routes: [CATALOG_ROUTE] },
+    projects,
+    envOverride: () => null,
+    projectFile: project => join(project, '.dsh', 'pstack-models.json'),
+    userFile,
+    exists: path => existsSync(path),
+    isDirectory: path => {
+      try {
+        return statSync(path).isDirectory()
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+test('the page opens on the session cwd workspace, not the first registry entry', async t => {
+  await withEnv({ PSTACK_DSH_ROUTES: undefined }, async () => {
+    const cases = [
+      ['both workspaces hold a project file', true],
+      ['only the session workspace holds a project file', false],
+    ]
+    for (const [label, firstWorkspaceHasFile] of cases) {
+      const root = mkdtempSync(join(tmpdir(), 'pstack-session-cwd-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      const first = join(root, 'workspace-A')
+      const session = join(root, 'workspace-B')
+      const home = join(root, 'home')
+      for (const directory of [first, session, home]) mkdirSync(join(directory, '.dsh'), { recursive: true })
+      if (firstWorkspaceHasFile) {
+        writeFileSync(join(first, '.dsh', 'pstack-models.json'), JSON.stringify({
+          version: 2, activeProfile: 'from-a', profiles: { 'from-a': { routes: {} } },
+        }))
+      }
+      writeFileSync(join(session, '.dsh', 'pstack-models.json'), JSON.stringify({
+        version: 2, activeProfile: 'from-b', profiles: { 'from-b': { routes: {} } },
+      }))
+      const requests = []
+      const deps = sessionCwdDeps({
+        projects: [{ path: first, title: 'workspace-A' }, { path: session, title: 'workspace-B' }],
+        userFile: () => join(home, '.dsh', 'pstack-models.json'),
+      })
+      const fetch = async (url, init = {}) => {
+        requests.push(`${init.method ?? 'GET'} ${url}`)
+        const { status, body } = await handleModelsApi({ method: init.method ?? 'GET', url, body: init.body }, deps)
+        return { ok: status >= 200 && status < 300, status, json: async () => body }
+      }
+      const useSessions = selector => selector({
+        byId: { 'session-b': { id: 'session-b', cwd: session, retainedBy: { mainView: 1 } } },
+      })
+      const page = mountModelsPage({ fetch, confirm: () => true, useSessions })
+      await page.settle()
+
+      assert.ok(
+        requests.length > 0 && requests[0].includes(`cwd=${encodeURIComponent(session)}`),
+        `${label}: the first request names the session cwd`,
+      )
+      assert.ok(
+        requests.every(request => !request.includes(encodeURIComponent(first))),
+        `${label}: no request asks for the first registry workspace`,
+      )
+      assert.equal(pagePath(page), routesFile(session), `${label}: the page opens on the file the skill loader reads`)
+      assert.deepEqual(pressedScopes(page), ['scopeProject'], `${label}: the project scope is pressed`)
+      page.unmount()
+    }
+  })
 })
 
 function statusTexts(page) {

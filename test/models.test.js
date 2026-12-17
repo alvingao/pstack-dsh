@@ -611,6 +611,44 @@ test('GET without a project answers the file that wins for the first project', a
   assert.equal(present.body.shadowedBy, join(project, '.dsh', 'pstack-models.json'))
 })
 
+test('GET without a project answers the session cwd workspace', async t => {
+  const first = makeProject({ 'bug-fix': ROUTE })
+  const session = makeProject()
+  const nested = join(session, 'packages', 'app')
+  const { deps, home } = makeDeps({
+    projects: [{ path: first, title: 'first' }, { path: session, title: 'session' }, { path: nested, title: 'nested' }],
+  })
+  clean(t, first, session, home)
+  const cwdUrl = cwd => `/pstack/api/models?scope=user&cwd=${encodeURIComponent(cwd)}`
+
+  let response = await handleModelsApi({ method: 'GET', url: cwdUrl(session) }, deps)
+  assert.equal(response.body.openProject, session, 'the cwd workspace is open, not the first entry')
+  assert.deepEqual(
+    response.body.effective,
+    { scope: 'user', path: join(home, '.dsh', 'pstack-models.json') },
+    'the missing session workspace file leaves the user file effective',
+  )
+  assert.equal(response.body.shadowedBy, null)
+
+  writeFileSync(join(session, '.dsh', 'pstack-models.json'), v1Text({ 'bug-fix': ROUTE }))
+  response = await handleModelsApi({ method: 'GET', url: cwdUrl(session) }, deps)
+  assert.deepEqual(
+    response.body.effective,
+    { scope: 'project', path: join(session, '.dsh', 'pstack-models.json') },
+    'the session workspace file wins over the first entry file',
+  )
+  assert.equal(response.body.shadowedBy, join(session, '.dsh', 'pstack-models.json'))
+
+  response = await handleModelsApi({ method: 'GET', url: cwdUrl(join(nested, 'src')) }, deps)
+  assert.equal(response.body.openProject, nested, 'the deepest containing workspace wins')
+
+  response = await handleModelsApi({ method: 'GET', url: cwdUrl(join(tmpdir(), 'pstack-unmatched-cwd')) }, deps)
+  assert.equal(response.body.openProject, first, 'an unmatched cwd keeps the first registry entry')
+
+  response = await handleModelsApi({ method: 'GET', url: '/pstack/api/models?scope=user' }, deps)
+  assert.equal(response.body.openProject, first, 'no cwd keeps the first registry entry')
+})
+
 test('GET resolves the catalog through the named session', async t => {
   const { deps, home } = makeDeps({
     catalog: session => ({
