@@ -2207,6 +2207,23 @@ function compactChips(page) {
   return findElements(page.tree(), node => String(node.props.className ?? '').split(/\s+/).includes('pstack-models-cChip'))
 }
 
+function compactCssBlock() {
+  const marker = 'const CSS = `'
+  const start = source.indexOf(marker) + marker.length
+  assert.ok(start > marker.length, 'client.js carries the CSS template')
+  return source.slice(start, source.indexOf('\n`', start))
+}
+
+function cssDeclarations(css, selector) {
+  const pattern = new RegExp(`${selector.replace(/\./g, '\\.')}(?![\\w-])\\{([^}]*)\\}`)
+  const match = css.match(pattern)
+  assert.ok(match, `the stylesheet defines ${selector}`)
+  return Object.fromEntries(match[1].split(';').filter(Boolean).map(decl => {
+    const [name, ...value] = decl.split(':')
+    return [name.trim(), value.join(':').trim()]
+  }))
+}
+
 test('the compact view renders the profile card and every role row with seat chips', async () => {
   const fetch = userFileFetch({ config: COMPACT_CONFIG })
   const page = mountCompact(fetch)
@@ -2244,6 +2261,16 @@ test('the compact view renders the profile card and every role row with seat chi
     compactChips(page).some(node => node.children.join('') === 'inheritRoute'),
     'an inherited route shows the inherit chip',
   )
+  assert.equal(
+    compactChips(page).find(node => node.children.join('') === 'inheritRoute').props.className,
+    'pstack-models-cChip pstack-models-cChipInherit',
+    'the inherit chip carries the inherit style',
+  )
+  assert.equal(
+    compactChips(page).find(node => node.children.join('') === 'm · high').props.className,
+    'pstack-models-cChip',
+    'a plain route chip stays unmodified',
+  )
   assert.equal(compactPath(page), '/home/.dsh/pstack-models.json', 'the footer shows the file path')
   const idleActions = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footActions'))[0]
   assert.ok(String(idleActions.props.className).includes('pstack-models-footIdle'), 'the clean footer mutes its buttons')
@@ -2262,6 +2289,61 @@ test('the compact view renders the profile card and every role row with seat chi
     'a malformed route falls back to a muted chip',
   )
   brokenPage.unmount()
+})
+
+test('the compact role name column flexes so the seat badge never clips', () => {
+  const css = compactCssBlock()
+  const text = cssDeclarations(css, '.pstack-models-cRoleText')
+  assert.equal(text.flex, '0 1 auto', 'the name column sizes to its content and shrinks when squeezed')
+  assert.equal(text.width, undefined, 'the name column carries no fixed width that clips the badge')
+  assert.equal(text['min-width'], '0', 'the name column may give up space to the route column')
+  const name = cssDeclarations(css, '.pstack-models-cRoleName')
+  assert.equal(name.overflow, undefined, 'the name row itself never clips its badge')
+  assert.equal(name['white-space'], 'nowrap', 'the name stays on one line')
+  const nameText = cssDeclarations(css, '.pstack-models-cRoleNameText')
+  assert.equal(nameText.overflow, 'hidden', 'only the name text clips')
+  assert.equal(nameText['text-overflow'], 'ellipsis', 'the clipped name text shows an ellipsis')
+  assert.equal(nameText['min-width'], '0', 'the name text absorbs the squeeze before the badge does')
+  assert.equal(cssDeclarations(css, '.pstack-models-cSeatsBadge').flex, 'none', 'the badge never shrinks')
+  assert.equal(cssDeclarations(css, '.pstack-models-cRoute').flex, 'none', 'the route column keeps its full size')
+})
+
+test('the compact role head renders the badge as a sibling of the wrapped name text', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const heads = findElements(page.tree(), node => node.type === 'button' && typeof node.props['aria-expanded'] === 'boolean')
+  assert.equal(heads.length, ROLE_ORDER.length, 'one name row per role')
+  const panelRoles = new Set(['arena runners', 'arena cross-judge pool', 'interrogate reviewers'])
+  for (const head of heads) {
+    const slug = findElements(head, node => String(node.props.className ?? '').includes('pstack-models-cRoleSlug'))[0].children.join('')
+    const row = findElements(head, node => String(node.props.className ?? '').split(/\s+/).includes('pstack-models-cRoleName'))[0]
+    const [text, badge] = row.children
+    assert.equal(text.props.className, 'pstack-models-cRoleNameText', `the ${slug} name text is a shrinkable item`)
+    assert.equal(
+      badge === null ? null : badge.props.className,
+      panelRoles.has(slug) ? 'pstack-models-cSeatsBadge' : null,
+      `the ${slug} badge sits beside the name text`,
+    )
+  }
+  page.unmount()
+})
+
+test('the sticky footer consumes the scroll padding and bleeds only the column padding', () => {
+  const css = compactCssBlock()
+  assert.equal(
+    cssDeclarations(css, '.pstack-models-compact')['margin-bottom'],
+    '-24px',
+    'the compact root extends into the scroll container bottom padding',
+  )
+  const foot = cssDeclarations(css, '.pstack-models-foot')
+  assert.equal(foot.position, 'sticky', 'the footer sticks above the scrolled content')
+  assert.equal(foot.bottom, '-24px', 'the sticky inset cancels the scroll padding so the footer pins flush')
+  const media = css.slice(css.indexOf('@media (max-width:767px)'))
+  assert.ok(media.startsWith('@media (max-width:767px)'), 'the narrow layout block exists')
+  const narrow = cssDeclarations(media, '.pstack-models-foot')
+  assert.equal(narrow['margin-inline'], '-16px', 'the narrow settings column bleeds its own 16px padding')
+  assert.equal(narrow['padding-inline'], '16px', 'the narrow footer padding matches the column padding')
 })
 
 test('a role row expands its editor, a second click collapses it, and one row stays open', async () => {
