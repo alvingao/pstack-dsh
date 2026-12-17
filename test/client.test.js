@@ -345,6 +345,18 @@ test('withBudget writes, replaces, and clears the active profile budget', () => 
   assert.ok(dicts.en.budgetRowTitle.length > 0 && dicts.zh.budgetRowTitle.length > 0, 'both dictionaries carry budgetRowTitle')
 })
 
+test('withBudget leaves the draft alone when no profile is active, even one named undefined', () => {
+  const { withBudget } = loadClient().module.helpers
+  const draft = { version: 2, profiles: { undefined: { routes: {} } } }
+  const frozen = plain(draft)
+  assert.deepEqual(
+    plain(withBudget(draft, 'small')),
+    frozen,
+    'no active profile means no profile takes a budget',
+  )
+  assert.deepEqual(plain(draft), frozen, 'the draft is not mutated')
+})
+
 test('route validity mirrors the authorized catalog', () => {
   const { module } = loadClient()
   const { buildCatalog, routeIssues, collectIssues } = module.helpers
@@ -2462,6 +2474,21 @@ test('a budget change marks the draft dirty and the save PUTs the new budget', a
   assert.equal(Object.hasOwn(fetch.puts[1].config.profiles.large, 'budget'), false, 'the unset pick removes the key')
   assert.equal(saveButton(page).props.disabled, true, 'the saved draft is clean again')
   page.unmount()
+})
+
+test('the compact budget select disables while no profile is active and enables when one is', async () => {
+  const fetch = userFileFetch({ config: { version: 2, profiles: { large: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, '', 'no profile is active on load')
+  assert.equal(budgetSelect(page).props.disabled, true, 'the budget select disables without an active profile')
+  page.unmount()
+
+  const activePage = mountCompact(userFileFetch({ config: COMPACT_CONFIG }))
+  await activePage.settle()
+  assert.equal(activeProfileSelect(activePage).props.value, 'large', 'a profile is active on load')
+  assert.equal(budgetSelect(activePage).props.disabled, false, 'the budget select enables with an active profile')
+  activePage.unmount()
 })
 
 test('the compact manage row creates, renames, and deletes profiles inline', async () => {

@@ -130,8 +130,8 @@ window.__ModuleLoader__.load({
 
     function withBudget(draft, budget) {
       const name = draft.activeProfile
+      if (typeof name !== 'string' || !Object.hasOwn(draft.profiles, name)) return draft
       const profile = draft.profiles[name]
-      if (profile === undefined) return draft
       const copy = { ...profile }
       if (budget === undefined || budget === null || budget === '') delete copy.budget
       else copy.budget = budget
@@ -1685,7 +1685,7 @@ window.__ModuleLoader__.load({
             h('select', {
               className: 'pstack-models-select pstack-models-cBudgetSelect',
               value: budgetValue,
-              disabled: busy,
+              disabled: busy || activeProfile === null,
               'aria-label': t('budgetRowTitle'),
               onChange: event => onBudgetChange(event.target.value),
             }, budgetOptions)),
