@@ -762,6 +762,7 @@ window.__ModuleLoader__.load({
 .pstack-models-cChipInherit{font-family:inherit;font-size:11px;color:var(--dsw-alias-label-tertiary);background:transparent;border:1px dashed var(--dsw-alias-border-l3);border-radius:6px;padding:2px 8px;}
 .pstack-models-cChipMuted{color:var(--dsw-alias-label-tertiary);}
 .pstack-models-cChipNo{margin-right:6px;font-size:10px;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-cRoleIssues{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;padding:0 14px 11px;}
 .pstack-models-chev{flex:none;width:10px;height:10px;color:var(--dsw-alias-label-tertiary);transition:transform 0.15s;}
 .pstack-models-cRoleOpen .pstack-models-cChip{display:none;}
 .pstack-models-cRoleOpen .pstack-models-chev{transform:rotate(180deg);}
@@ -1259,7 +1260,7 @@ window.__ModuleLoader__.load({
                         : null,
                       h('span', { className: 'pstack-models-footPath', title: data.path }, data.path)),
                     h('span', { className: 'pstack-models-footHint' }, t('applyHint'))),
-                  h('div', { className: dirty ? 'pstack-models-footActions' : 'pstack-models-footActions pstack-models-footIdle' },
+                  h('div', { className: !dirty && saveDisabled ? 'pstack-models-footActions pstack-models-footIdle' : 'pstack-models-footActions' },
                     h('button', {
                       type: 'button',
                       className: 'pstack-models-button',
@@ -1754,6 +1755,9 @@ window.__ModuleLoader__.load({
         const classes = ['pstack-models-cRole']
         if (stacked) classes.push('pstack-models-cRoleStacked')
         if (open) classes.push('pstack-models-cRoleOpen')
+        const collapsedIssues = open
+          ? []
+          : [...new Set(seats.flatMap(row => issueByKey.get(`${role}\u0000${row.seatIndex}`) ?? []))]
         const chips = seats.map((row, index) => {
           const chip = routeChip(t, row.value)
           return h('span', {
@@ -1783,6 +1787,10 @@ window.__ModuleLoader__.load({
             h('span', { className: stacked ? 'pstack-models-cRoute pstack-models-cRouteStacked' : 'pstack-models-cRoute' },
               chips,
               chevron)),
+          !open && collapsedIssues.length > 0
+            ? h('div', { className: 'pstack-models-cRoleIssues' },
+                collapsedIssues.map(code => h('span', { key: code, className: 'pstack-models-tag pstack-models-tagError' }, t(code))))
+            : null,
           open
             ? h('div', { className: 'pstack-models-cBody' },
                 h('div', { className: 'pstack-models-cCaps' },

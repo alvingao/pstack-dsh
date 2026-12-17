@@ -655,7 +655,7 @@ const USER_CONFIG = {
   profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
 }
 
-function userFileFetch({ config = USER_CONFIG, projects = [], failProject, routes = [CATALOG_ROUTE] } = {}) {
+function userFileFetch({ config = USER_CONFIG, projects = [], failProject, routes = [CATALOG_ROUTE], sourceVersion = 2 } = {}) {
   const requests = []
   const puts = []
   let disk = config
@@ -664,7 +664,7 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject, route
     path: '/home/.dsh/pstack-models.json',
     exists: true,
     config: disk,
-    sourceVersion: 2,
+    sourceVersion,
     error: null,
     envOverride: null,
     effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
@@ -2289,6 +2289,46 @@ test('the compact view renders the profile card and every role row with seat chi
     'a malformed route falls back to a muted chip',
   )
   brokenPage.unmount()
+})
+
+test('a collapsed compact role row surfaces the validation tags of its active-profile routes', async () => {
+  const broken = userFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'gone' } } } } },
+  })
+  const page = mountCompact(broken)
+  await page.settle()
+  assert.equal(openRoleHeads(page).length, 0, 'every row starts collapsed')
+  assert.equal(
+    findElements(page.tree(), node => node.props.className === 'pstack-models-cBody').length,
+    0,
+    'no expanded body hides the feedback',
+  )
+  assert.equal(buttonByText(page.tree(), 'save').props.disabled, true, 'the invalid active route disables the save')
+  const tags = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-tagError'))
+    .map(node => node.children.join(''))
+  assert.ok(tags.includes('invalidRoute'), 'the collapsed row shows the issue tag near the row')
+  page.unmount()
+
+  const okPage = mountCompact(userFileFetch())
+  await okPage.settle()
+  assert.equal(
+    findElements(okPage.tree(), node => String(node.props.className ?? '').includes('pstack-models-tagError')).length,
+    0,
+    'a valid active profile shows no issue tag',
+  )
+  okPage.unmount()
+})
+
+test('a version-1 migration file renders an enabled save without the idle mute', async () => {
+  const page = mountCompact(userFileFetch({ sourceVersion: 1 }))
+  await page.settle()
+  assert.equal(buttonByText(page.tree(), 'save').props.disabled, false, 'the migration state enables the save')
+  const actions = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footActions'))[0]
+  assert.ok(
+    !String(actions.props.className).includes('pstack-models-footIdle'),
+    'an enabled save drops the idle mute',
+  )
+  page.unmount()
 })
 
 test('the compact role name column flexes so the seat badge never clips', () => {
