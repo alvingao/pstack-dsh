@@ -1993,11 +1993,15 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
 
   clickProfile(page, 'large')
   await page.settle()
+  customButton(page, 'bug-fix').props.onClick()
+  await page.settle()
   choose(providerSelect(page, 'bug-fix'), 'p')
   await page.settle()
   choose(selectByLabel(page.tree(), 'bug-fix: modelColumn'), 'm')
   await page.settle()
   clickProfile(page, 'fast')
+  await page.settle()
+  customButton(page, 'bug-fix').props.onClick()
   await page.settle()
   choose(providerSelect(page, 'bug-fix'), 'p')
   await page.settle()
@@ -2016,4 +2020,84 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
     'the save writes every profile, including the new one',
   )
   page.unmount()
+})
+
+function customButton(page, role) {
+  const card = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-roleCard'))
+    .find(node => findElements(node, child => String(child.props.className ?? '').includes('pstack-models-roleSlug')
+      && child.children.join('') === role).length > 0)
+  return findElements(card, node => node.type === 'button' && node.children.join('') === 'customRoute')[0]
+}
+
+test('an inherited row hides its selects until Custom opens a blank route', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'a', profiles: { a: { routes: { 'bug-fix': 'inherit-parent' } } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  assert.equal(providerSelect(page, 'bug-fix'), undefined, 'an inherited row renders no provider select')
+  customButton(page, 'bug-fix').props.onClick()
+  await page.settle()
+  assert.equal(providerSelect(page, 'bug-fix').props.value, '', 'the Custom click opens the blank provider route')
+  choose(providerSelect(page, 'bug-fix'), 'inherit-parent')
+  await page.settle()
+  assert.equal(providerSelect(page, 'bug-fix'), undefined, 'inherit-parent returns the row to inherited mode')
+  page.unmount()
+})
+
+test('a custom-then-inherit round trip stays clean for both inherited forms', async () => {
+  const cases = [
+    ['explicit inherit markers', { 'bug-fix': 'inherit-parent', hillclimb: 'inherit-parent' }],
+    ['missing route keys', {}],
+  ]
+  for (const [label, routes] of cases) {
+    const storage = createSessionStorage()
+    const fetch = projectFileFetch({
+      config: { version: 2, activeProfile: 'a', profiles: { a: { routes } } },
+    })
+    const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+    await page.settle()
+    assert.equal(
+      findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+      0,
+      `${label}: the loaded file starts clean`,
+    )
+    assert.equal(saveButton(page).props.disabled, true, `${label}: the save starts disabled`)
+
+    customButton(page, 'bug-fix').props.onClick()
+    await page.settle()
+    choose(providerSelect(page, 'bug-fix'), 'inherit-parent')
+    await page.settle()
+    assert.equal(providerSelect(page, 'bug-fix'), undefined, `${label}: the round trip returns the row to inherited mode`)
+    assert.equal(
+      findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+      0,
+      `${label}: the round trip reports no unsaved change`,
+    )
+    assert.equal(saveButton(page).props.disabled, true, `${label}: the round trip keeps the save disabled`)
+    assert.equal(storage.length, 0, `${label}: the round trip stores no draft`)
+
+    customButton(page, 'hillclimb').props.onClick()
+    await page.settle()
+    choose(providerSelect(page, 'hillclimb'), 'p')
+    await page.settle()
+    choose(selectByLabel(page.tree(), 'hillclimb: modelColumn'), 'm')
+    await page.settle()
+    assert.ok(
+      findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+      `${label}: a real route change still marks the draft dirty`,
+    )
+    assert.equal(saveButton(page).props.disabled, false, `${label}: a real route change still enables the save`)
+    assert.equal(storage.length, 1, `${label}: a real route change still stores its draft`)
+    page.unmount()
+  }
+})
+
+test('every role renders once as a card row with its raw slug', () => {
+  const tree = renderModelsForm()
+  const table = findElements(tree, node => typeof node.type === 'function' && 'routes' in node.props && 'onProvider' in node.props)[0]
+  const slugs = findElements(table.type(table.props), node => String(node.props.className ?? '').includes('pstack-models-roleSlug'))
+    .map(node => node.children.join(''))
+  assert.equal(slugs.length, ROLE_ORDER.length)
+  assert.deepEqual([...slugs].sort(), [...ROLE_ORDER].sort())
 })

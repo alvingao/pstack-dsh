@@ -60,6 +60,7 @@ node "$VERIFY" snapshot --name 01-configure-baseline
 node "$VERIFY" screenshot --name 01-configure-baseline
 node "$VERIFY" fill --role textbox --name "Profile name" --value verify-user
 node "$VERIFY" click --role button --name "New"
+node "$VERIFY" click --role button --name "feature, refactoring: Custom"
 node "$VERIFY" select --role combobox --name "feature, refactoring: Provider" --value "DeepSeek API"
 node "$VERIFY" select --role combobox --name "feature, refactoring: Model" --value "deepseek-flash"
 node "$VERIFY" expect-value --role combobox --name "feature, refactoring: Effort" --value high

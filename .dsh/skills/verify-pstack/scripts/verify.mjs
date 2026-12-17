@@ -1779,6 +1779,7 @@ async function commandProof(flags) {
 
     run('name user profile', ['fill', '--role', 'textbox', '--name', 'Profile name', '--value', 'verify-user'])
     run('create user profile', ['click', '--role', 'button', '--name', 'New'])
+    run('open user custom route', ['click', '--role', 'button', '--name', 'feature, refactoring: Custom'])
     run('select user provider', ['select', '--role', 'combobox', '--name', 'feature, refactoring: Provider', '--value', 'DeepSeek API'])
     run('select user model', ['select', '--role', 'combobox', '--name', 'feature, refactoring: Model', '--value', 'deepseek-flash'])
     run('check default effort', ['expect-value', '--role', 'combobox', '--name', 'feature, refactoring: Effort', '--value', 'high'])
@@ -1813,6 +1814,7 @@ async function commandProof(flags) {
 
     run('name project profile', ['fill', '--role', 'textbox', '--name', 'Profile name', '--value', 'verify-project'])
     run('create project profile', ['click', '--role', 'button', '--name', 'New'])
+    run('open project custom route', ['click', '--role', 'button', '--name', 'bug-fix: Custom'])
     run('select project provider', ['select', '--role', 'combobox', '--name', 'bug-fix: Provider', '--value', 'DeepSeek API'])
     run('select project model', ['select', '--role', 'combobox', '--name', 'bug-fix: Model', '--value', 'deepseek-flash'])
     run('save project profile', ['click', '--role', 'button', '--name', 'Save'])
