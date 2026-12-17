@@ -84,7 +84,7 @@ DSH 按会话授权子代理模型。要让 pstack 使用 GLM、网关或其他�
 
 关闭模型选择时只有当前会话路由可用。Setup 会用同一路由填充所有角色、重复面板席位，并说明供应商多样性降低。即使只有一条路由，推理等级仍然有用：代码和判断可以用 `high` 或 `max`，探索可以用 `low`。
 
-路由文件是版本 2 格式：它保存多个命名 profile，每个 profile 有自己的 `budget` 和 `routes`，其中一个 profile 是 `activeProfile`。打开 **Plugins → pstack** 行的 **Configure** 页面，可以不经对话直接编辑 profile、切换激活的 profile 或修改路由。`/setup-pstack` 写入的是同一个文件。
+路由文件是版本 2 格式：它保存多个命名 profile，每个 profile 有自己的 `budget` 和 `routes`，其中一个 profile 是 `activeProfile`。打开 **Plugins → pstack** 行的 **Configure** 页面，可以不经对话直接编辑 profile、切换激活的 profile 或修改路由。同一编辑器也在 DSH 设置面板的“pstack 模型”页提供，只编辑用户级的 `~/.dsh/pstack-models.json`。`/setup-pstack` 写入的是同一个文件。
 
 Configure 页面会把未保存的草稿保存在浏览器标签页的 `sessionStorage` 中，按文件路径区分。在同一标签页里再次打开同一文件时，草稿会被恢复。关闭标签页后草稿消失。
 
