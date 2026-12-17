@@ -623,6 +623,7 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject, route
     envOverride: null,
     effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
     shadowedBy: null,
+    openProject: projects.length > 0 ? projects[0].path : null,
     projects,
     selectionEnabled: true,
     routes,
@@ -649,6 +650,7 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject, route
             ...userDocument(),
             scope: 'project',
             path: `${params.get('project')}/.dsh/pstack-models.json`,
+            openProject: params.get('project'),
             exists: false,
             config: null,
             sourceVersion: null,
@@ -663,14 +665,14 @@ function userFileFetch({ config = USER_CONFIG, projects = [], failProject, route
 
 test('a session switch with no host click keeps the dirty draft', async () => {
   const fetch = userFileFetch()
-  let session = 'session-a'
+  let session = { id: 'session-a' }
   const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, useSessions: () => session })
   await page.settle()
   choose(selectByLabel(page.tree(), 'bug-fix: effortColumn'), 'low')
   await page.settle()
   assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'low', 'the edit is in the draft')
 
-  session = 'session-b'
+  session = { id: 'session-b' }
   findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
   await page.settle()
 
@@ -762,7 +764,7 @@ test('a different session id for the same path restores the draft', async () => 
   const storage = createSessionStorage()
   const fetch = userFileFetch()
   const first = mountModelsPage({
-    fetch: fetch.impl, confirm: () => false, sessionStorage: storage, useSessions: () => 'session-a',
+    fetch: fetch.impl, confirm: () => false, sessionStorage: storage, useSessions: () => ({ id: 'session-a' }),
   })
   await first.settle()
   editEffort(first, 'low')
@@ -770,7 +772,7 @@ test('a different session id for the same path restores the draft', async () => 
   first.unmount()
 
   const second = mountModelsPage({
-    fetch: fetch.impl, confirm: () => false, sessionStorage: storage, useSessions: () => 'session-b',
+    fetch: fetch.impl, confirm: () => false, sessionStorage: storage, useSessions: () => ({ id: 'session-b' }),
   })
   await second.settle()
   assert.equal(effortValue(second), 'low', 'a draft made before the new session is back')
@@ -826,7 +828,7 @@ test('an in-place same-file project change shows no restore notice and keeps the
 
 test('a session change on the mounted page shows no restore notice', async () => {
   const fetch = userFileFetch()
-  let session = 'session-a'
+  let session = { id: 'session-a' }
   const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, useSessions: () => session })
   await page.settle()
   findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
@@ -834,7 +836,7 @@ test('a session change on the mounted page shows no restore notice', async () =>
   editEffort(page, 'low')
   await page.settle()
 
-  session = 'session-b'
+  session = { id: 'session-b' }
   findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'y' } })
   await page.settle()
   assert.equal(restoreNotice(page), undefined, 'a session change on the mounted page presents no restored draft')
@@ -900,7 +902,7 @@ function heldPutFetch({ config }) {
 test('a session change during a save keeps the form read-only and the newer draft', async () => {
   const storage = createSessionStorage()
   const fetch = heldPutFetch({ config: TWO_ROLE_CONFIG })
-  let session = 'session-a'
+  let session = { id: 'session-a' }
   const page = mountModelsPage({
     fetch: fetch.impl, confirm: () => true, sessionStorage: storage, useSessions: () => session,
   })
@@ -911,7 +913,7 @@ test('a session change during a save keeps the form read-only and the newer draf
   await page.settle()
   assert.deepEqual(statusTexts(page), ['saving'], 'the PUT is pending')
 
-  session = 'session-b'
+  session = { id: 'session-b' }
   findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
   await page.settle()
   assert.equal(
@@ -1455,7 +1457,7 @@ test('a failed project load reverts the pick and never writes the other file', a
   const doc = (scope, path, config, exists) => ({
     scope, path, exists, config, sourceVersion: exists ? 2 : null, error: null, envOverride: null,
     effective: { scope: 'project', path: fileA },
-    shadowedBy: null, projects, selectionEnabled: true, routes: [CATALOG_ROUTE],
+    shadowedBy: null, openProject: projectA, projects, selectionEnabled: true, routes: [CATALOG_ROUTE],
   })
   const impl = async (url, init = {}) => {
     if ((init.method ?? 'GET') === 'PUT') {
@@ -1506,7 +1508,7 @@ test('a failed scope switch reverts the scope and saves nothing into the other f
   const doc = (scope, path, config, exists) => ({
     scope, path, exists, config, sourceVersion: exists ? 2 : null, error: null, envOverride: null,
     effective: { scope: 'project', path: fileA },
-    shadowedBy: null, projects, selectionEnabled: true, routes: [CATALOG_ROUTE],
+    shadowedBy: null, openProject: '/proj', projects, selectionEnabled: true, routes: [CATALOG_ROUTE],
   })
   const impl = async (url, init = {}) => {
     if ((init.method ?? 'GET') === 'PUT') {
@@ -1563,6 +1565,7 @@ test('a vanished project keeps the user-scope draft through the redirect', async
         envOverride: null,
         effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
         shadowedBy: null,
+        openProject: projects[0].path,
         projects,
         selectionEnabled: true,
         routes: [CATALOG_ROUTE],
@@ -1605,7 +1608,7 @@ function registryLoopFetch({ disk, puts, requests }) {
   let registry = [{ path: projectOld, title: 'old' }, { path: projectNew, title: 'new' }]
   const doc = () => ({
     scope: 'project', path: fileOld, exists: true, config: disk(), sourceVersion: 2, error: null,
-    envOverride: null, effective: { scope: 'project', path: fileOld }, shadowedBy: null,
+    envOverride: null, effective: { scope: 'project', path: fileOld }, shadowedBy: null, openProject: projectOld,
     projects: registry, selectionEnabled: true, routes: [CATALOG_ROUTE],
   })
   return {
@@ -1709,6 +1712,7 @@ function projectFileFetch({ config, routes = [CATALOG_ROUTE] } = {}) {
     envOverride: null,
     effective: { scope: 'project', path: '/proj/.dsh/pstack-models.json' },
     shadowedBy: null,
+    openProject: '/proj',
     projects: [{ path: '/proj', title: 'proj' }],
     selectionEnabled: true,
     routes,
@@ -1867,7 +1871,7 @@ test('a failed existence check aborts the save without overwriting', async () =>
 
 test('a get started before a save does not overwrite the saved state', async () => {
   const fetch = mutableDiskFetch(USER_CONFIG)
-  let session = 'session-a'
+  let session = { id: 'session-a' }
   const held = { put: null, get: null }
   const impl = async (url, init = {}) => {
     const method = init.method ?? 'GET'
@@ -1878,7 +1882,7 @@ test('a get started before a save does not overwrite the saved state', async () 
     }
     const response = await fetch.impl(url, init)
     const body = await response.json()
-    if (method === 'GET' && session === 'session-b') {
+    if (method === 'GET' && session.id === 'session-b') {
       return await new Promise(resolve => {
         held.get = { release: () => resolve({ ok: response.ok, status: response.status, json: async () => body }) }
       })
@@ -1894,7 +1898,7 @@ test('a get started before a save does not overwrite the saved state', async () 
   await page.settle()
   assert.ok(held.put, 'the PUT request is held')
 
-  session = 'session-b'
+  session = { id: 'session-b' }
   findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
   await page.settle()
   assert.ok(held.get, 'the session get is held with the pre-save file')

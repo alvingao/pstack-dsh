@@ -331,10 +331,11 @@ window.__ModuleLoader__.load({
       return body
     }
 
-    async function fetchModels(scope, project, session) {
+    async function fetchModels(scope, project, session, cwd) {
       const params = new URLSearchParams({ scope })
       if (project !== null && project !== undefined) params.set('project', project)
       if (session !== null && session !== undefined) params.set('session', session)
+      if (cwd !== null && cwd !== undefined) params.set('cwd', cwd)
       const response = await fetch(`${API_BASE}?${params}`, { cache: 'no-store' })
       return readResponse(response)
     }
@@ -567,22 +568,26 @@ window.__ModuleLoader__.load({
 .pstack-models-srOnly{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
 `
 
-    /** The session the main view retains, or null; the host's global seat reports it. */
+    /** The session summary the main view retains, or null; the host's global seat reports it, cwd included. */
     function selectMainViewSession(state) {
       for (const session of Object.values(state?.byId ?? {})) {
-        if ((session?.retainedBy?.mainView ?? 0) > 0 && typeof session?.id === 'string') return session.id
+        if ((session?.retainedBy?.mainView ?? 0) > 0 && typeof session?.id === 'string') return session
       }
       return null
     }
 
     function ModelsPage(props) {
       const { t, view, useSessions } = props
-      const sessionId = typeof useSessions === 'function' ? useSessions(selectMainViewSession) : null
+      const session = typeof useSessions === 'function' ? useSessions(selectMainViewSession) : null
       if (view === 'summary') return t('summary')
-      return h(ModelsForm, { t, sessionId })
+      return h(ModelsForm, {
+        t,
+        sessionId: session?.id ?? null,
+        sessionCwd: typeof session?.cwd === 'string' && session.cwd !== '' ? session.cwd : null,
+      })
     }
 
-    function ModelsForm({ t, sessionId }) {
+    function ModelsForm({ t, sessionId, sessionCwd }) {
       const [scope, setScope] = useState('user')
       const [project, setProject] = useState(null)
       const [data, setData] = useState(null)
@@ -641,7 +646,7 @@ window.__ModuleLoader__.load({
         setLoading(true)
         setLoadError(null)
         try {
-          const body = await fetchModels(scope, project, sessionId)
+          const body = await fetchModels(scope, project, sessionId, sessionCwd)
           if (id !== sequence.current) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
@@ -678,9 +683,10 @@ window.__ModuleLoader__.load({
           }
           if (!bootstrapped.current) {
             bootstrapped.current = true
-            const first = Array.isArray(body.projects) && body.projects.length > 0 ? body.projects[0] : undefined
-            if (scope === 'user' && project === null && typeof first?.path === 'string') {
-              setProject(first.path)
+            // The server resolved this project from the forwarded session
+            // cwd, so the default follows the session's workspace.
+            if (scope === 'user' && project === null && typeof body.openProject === 'string' && body.openProject !== '') {
+              setProject(body.openProject)
               if (body.effective?.scope === 'project') setScope('project')
             }
           }
@@ -701,7 +707,7 @@ window.__ModuleLoader__.load({
         } finally {
           if (id === sequence.current) setLoading(false)
         }
-      }, [scope, project, sessionId])
+      }, [scope, project, sessionId, sessionCwd])
 
       useEffect(() => {
         if (skipNextLoad.current) {
