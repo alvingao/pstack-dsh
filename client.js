@@ -1176,6 +1176,7 @@ window.__ModuleLoader__.load({
       }
 
       function onPickProfile(name) {
+        if (name === '' || !Object.hasOwn(draft.profiles ?? {}, name)) return
         if (onSelectProfile(name)) setManageMode(null)
       }
 
@@ -1662,6 +1663,12 @@ window.__ModuleLoader__.load({
       if (budgetValue !== '' && !['large', 'medium', 'small'].includes(budgetValue)) {
         budgetOptions.push(h('option', { key: `custom-${budgetValue}`, value: budgetValue }, budgetValue))
       }
+      const profileOptions = [
+        ...(activeProfile === null
+          ? [h('option', { key: 'none', value: '', disabled: true }, t('noActiveProfile'))]
+          : []),
+        ...entries.map(([name]) => h('option', { key: name, value: name }, name)),
+      ]
       return h('section', null,
         h('div', { className: 'pstack-models-cLabel' }, t('compactProfilesLabel')),
         h('div', { className: 'pstack-models-cCard' },
@@ -1677,7 +1684,7 @@ window.__ModuleLoader__.load({
                 disabled: busy || entries.length === 0,
                 'aria-label': t('activeProfileRowTitle'),
                 onChange: event => onPickProfile(event.target.value),
-              }, entries.map(([name]) => h('option', { key: name, value: name }, name))))),
+              }, profileOptions))),
           h('div', { className: 'pstack-models-cRow' },
             h('div', { className: 'pstack-models-cRowText' },
               h('div', { className: 'pstack-models-cRowTitle' }, t('budgetRowTitle')),

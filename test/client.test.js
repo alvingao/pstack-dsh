@@ -2491,6 +2491,53 @@ test('the compact budget select disables while no profile is active and enables 
   activePage.unmount()
 })
 
+test('the compact active-profile select renders a truthful disabled placeholder when no profile is active', async () => {
+  const fetch = userFileFetch({ config: { version: 2, profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const select = activeProfileSelect(page)
+  assert.equal(select.props.value, '', 'the select value stays empty without an active profile')
+  const [placeholder, ...profiles] = select.children
+  assert.equal(placeholder.props.value, select.props.value, 'the select value matches the selected placeholder option')
+  assert.equal(placeholder.props.disabled, true, 'the placeholder option is disabled')
+  assert.equal(placeholder.children.join(''), 'noActiveProfile', 'the placeholder shows the localized no-active message')
+  assert.deepEqual(profiles.map(option => option.props.value), ['large', 'cheap'], 'the real profiles follow the placeholder')
+
+  choose(select, '')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, '', 'the placeholder value never switches the profile')
+  choose(activeProfileSelect(page), 'gone')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, '', 'a name outside the profiles never switches the profile')
+
+  choose(activeProfileSelect(page), 'cheap')
+  await page.settle()
+  const picked = activeProfileSelect(page)
+  assert.equal(picked.props.value, 'cheap', 'picking a real profile activates it')
+  assert.deepEqual(picked.children.map(option => option.props.value), ['large', 'cheap'], 'the placeholder disappears once a profile is active')
+  assert.equal(budgetSelect(page).props.disabled, false, 'the pick enables the budget editor')
+  page.unmount()
+})
+
+test('a deleted active profile leaves the placeholder and one pick reactivates the remaining profile', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  manageTrigger(page, 'deleteProfile').props.onClick()
+  await page.settle()
+  let select = activeProfileSelect(page)
+  assert.equal(select.props.value, '', 'the deleted profile leaves the placeholder selected')
+  assert.deepEqual(select.children.map(option => option.props.value), ['', 'cheap'], 'the placeholder heads the option list')
+  assert.equal(select.children[0].props.disabled, true, 'the placeholder stays disabled after the delete')
+
+  choose(select, 'cheap')
+  await page.settle()
+  select = activeProfileSelect(page)
+  assert.equal(select.props.value, 'cheap', 'picking the remaining profile activates it')
+  assert.deepEqual(select.children.map(option => option.props.value), ['cheap'], 'the placeholder is gone while a profile is active')
+  page.unmount()
+})
+
 test('the compact manage row creates, renames, and deletes profiles inline', async () => {
   const fetch = userFileFetch({ config: COMPACT_CONFIG })
   const page = mountCompact(fetch)
