@@ -31,6 +31,23 @@ window.__ModuleLoader__.load({
       'arena cross-judge pool': 2,
       'interrogate reviewers': 3,
     }
+    const ROLE_LABELS = {
+      'feature, refactoring': 'roleFeatureRefactoring',
+      'bug-fix': 'roleBugFix',
+      'perf-issue': 'rolePerfIssue',
+      'hillclimb': 'roleHillclimb',
+      'judgment and prose': 'roleJudgmentProse',
+      'swarm workers': 'roleSwarmWorkers',
+      'how explorer': 'roleHowExplorer',
+      'arena runners': 'roleArenaRunners',
+      'arena cross-judge pool': 'roleArenaCrossJudge',
+      'interrogate reviewers': 'roleInterrogateReviewers',
+    }
+    const ROLE_GROUPS = [
+      { title: 'groupCore', hint: 'groupCoreHint', roles: ['feature, refactoring', 'bug-fix', 'perf-issue', 'hillclimb'] },
+      { title: 'groupJudgment', hint: 'groupJudgmentHint', roles: ['judgment and prose', 'swarm workers', 'how explorer'] },
+      { title: 'groupPanel', hint: 'groupPanelHint', roles: ['arena runners', 'arena cross-judge pool', 'interrogate reviewers'] },
+    ]
     const EMPTY_CONFIG = { version: 2, profiles: {} }
     const RESERVED_PROFILE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
     const DRAFT_STORAGE_PREFIX = '@tanyun/pstack-dsh#models-draft:'
@@ -47,6 +64,19 @@ window.__ModuleLoader__.load({
       if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
       const keys = Object.keys(value).filter(key => value[key] !== undefined).sort()
       return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+    }
+
+    function settingsTextWithoutInherit(config) {
+      const copy = clone(config)
+      const profiles = copy?.profiles
+      if (!isRouteObject(profiles)) return canonical(copy)
+      for (const profile of Object.values(profiles)) {
+        if (!isRouteObject(profile) || !isRouteObject(profile.routes)) continue
+        for (const role of Object.keys(profile.routes)) {
+          if (profile.routes[role] === INHERIT) delete profile.routes[role]
+        }
+      }
+      return canonical(copy)
     }
 
     function nextProfileName(profiles) {
@@ -238,6 +268,23 @@ window.__ModuleLoader__.load({
       return parts.length > 0 ? `${parts.join('; ')}.` : null
     }
 
+    function profileSummary(t, routes) {
+      let count = 0
+      const providers = new Set()
+      for (const role of ROLE_ORDER) {
+        const value = routes[role]
+        for (const seat of Array.isArray(value) ? value : [value]) {
+          if (isRouteObject(seat) && typeof seat.provider === 'string' && seat.provider !== '') {
+            count += 1
+            providers.add(seat.provider)
+          }
+        }
+      }
+      const routeWord = count === 1 ? t('summaryRoute') : t('summaryRoutes')
+      const providerWord = providers.size === 1 ? t('summaryProvider') : t('summaryProviders')
+      return `${count} ${routeWord} · ${providers.size} ${providerWord}`
+    }
+
     /** Save is blocked while a load or save runs, without a pending change or migration, or while any row or name is invalid, or a profile name is reserved. */
     function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName, reservedNames }) {
       return loading || saving || (!dirty && !migration)
@@ -370,6 +417,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       summary: 'Choose the model routes pstack uses for each role.',
+      pageTitle: 'Model routes',
       loading: 'Loading…',
       loadFailed: 'Load failed:',
       reload: 'Reload',
@@ -393,6 +441,10 @@ window.__ModuleLoader__.load({
       version1Hint: 'This file uses version 1. The next save writes version 2.',
       shadowedTag: 'Shadowed',
       profilesLabel: 'Profiles',
+      summaryRoute: 'route',
+      summaryRoutes: 'routes',
+      summaryProvider: 'provider',
+      summaryProviders: 'providers',
       namePlaceholder: 'Profile name',
       newProfile: 'New',
       duplicateProfile: 'Duplicate',
@@ -403,18 +455,34 @@ window.__ModuleLoader__.load({
       nameReserved: 'That name is reserved.',
       nameReservedNotice: 'Rename or delete the reserved profile:',
       nameBlankNotice: 'A profile has a blank name. Rename it.',
-      needProfile: 'Select a profile first.',
       activeProfile: 'Active',
       noActiveProfile: 'No profile is active',
-      rolesLabel: 'Role routes',
-      roleColumn: 'Role',
+      roleFeatureRefactoring: 'Feature & refactoring',
+      roleBugFix: 'Bug fix',
+      rolePerfIssue: 'Performance fix',
+      roleHillclimb: 'Hillclimb',
+      roleJudgmentProse: 'Judgment & prose',
+      roleSwarmWorkers: 'Swarm workers',
+      roleHowExplorer: 'HOW explorer',
+      roleArenaRunners: 'Arena runners',
+      roleArenaCrossJudge: 'Arena cross-judge pool',
+      roleInterrogateReviewers: 'Interrogate reviewers',
+      groupCore: 'Core coding',
+      groupCoreHint: 'Delegated roles that carry the main coding work.',
+      groupJudgment: 'Judgment and exploration',
+      groupJudgmentHint: 'Review verdicts, prose, and design exploration.',
+      groupPanel: 'Review panel seats',
+      groupPanelHint: 'One route per seat. Seats can mix providers.',
       providerColumn: 'Provider',
       modelColumn: 'Model',
       effortColumn: 'Effort',
       seatLabel: 'Seat',
       addSeat: 'Add seat',
       seatLimitTitle: 'The seat limit is reached.',
+      seatLimitNote: 'Seats full',
       removeSeat: 'Remove',
+      inheritRoute: 'Inherit session',
+      customRoute: 'Custom',
       modelPlaceholder: 'Select a model',
       modelMissing: 'Select a model for this route.',
       effortNone: 'Not set',
@@ -432,6 +500,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       summary: '选择 pstack 每个角色使用的模型路由。',
+      pageTitle: '模型路由',
       loading: '正在加载…',
       loadFailed: '加载失败：',
       reload: '重新加载',
@@ -455,6 +524,10 @@ window.__ModuleLoader__.load({
       version1Hint: '该文件使用版本 1。下次保存将写入版本 2。',
       shadowedTag: '已被覆盖',
       profilesLabel: '预设',
+      summaryRoute: '条路由',
+      summaryRoutes: '条路由',
+      summaryProvider: '个提供商',
+      summaryProviders: '个提供商',
       namePlaceholder: '预设名称',
       newProfile: '新建',
       duplicateProfile: '复制',
@@ -465,18 +538,34 @@ window.__ModuleLoader__.load({
       nameReserved: '该名称是保留名称。',
       nameReservedNotice: '重命名或删除保留名称的预设：',
       nameBlankNotice: '有一个预设名称为空，请重命名。',
-      needProfile: '请先选择一个预设。',
       activeProfile: '生效中',
       noActiveProfile: '没有生效的预设',
-      rolesLabel: '角色路由',
-      roleColumn: '角色',
+      roleFeatureRefactoring: '功能与重构',
+      roleBugFix: '缺陷修复',
+      rolePerfIssue: '性能修复',
+      roleHillclimb: '指标爬坡',
+      roleJudgmentProse: '判断与写作',
+      roleSwarmWorkers: 'Swarm 工人',
+      roleHowExplorer: 'HOW 探索',
+      roleArenaRunners: 'Arena 选手',
+      roleArenaCrossJudge: 'Arena 交叉评审',
+      roleInterrogateReviewers: 'Interrogate 评审员',
+      groupCore: '核心编码',
+      groupCoreHint: '承担主要编码工作的委托角色。',
+      groupJudgment: '判断与探索',
+      groupJudgmentHint: '评审裁决、文档写作与方案探索。',
+      groupPanel: '评审团席位',
+      groupPanelHint: '每个席位一条路由。多席席位可以混用不同提供商。',
       providerColumn: '提供商',
       modelColumn: '模型',
       effortColumn: '推理力度',
       seatLabel: '席位',
       addSeat: '添加席位',
       seatLimitTitle: '席位已达上限。',
+      seatLimitNote: '席位已满',
       removeSeat: '移除',
+      inheritRoute: '继承会话',
+      customRoute: '自定义',
       modelPlaceholder: '选择模型',
       modelMissing: '请为该路由选择模型。',
       effortNone: '未设置',
@@ -493,79 +582,110 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.pstack-models-root{display:flex;flex-direction:column;}
-.pstack-models-status{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
-.pstack-models-statusError{color:var(--dsw-alias-label-error);}
-.pstack-models-statusSuccess{color:var(--dsw-alias-state-business-primary);}
-.pstack-models-notices{display:flex;flex-direction:column;gap:4px;margin:0 0 12px;}
-.pstack-models-notice{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
-.pstack-models-noticeError{color:var(--dsw-alias-state-error-primary);}
-.pstack-models-scopeRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 0;}
-.pstack-models-scopeGroup{display:inline-flex;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);overflow:hidden;}
-.pstack-models-scopeButton{appearance:none;border:0;padding:5px 12px;font:inherit;font-size:13px;line-height:1.5;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);cursor:pointer;}
-.pstack-models-scopeButton + .pstack-models-scopeButton{border-left:0.5px solid var(--dsw-alias-border-l4);}
-.pstack-models-scopeButton[aria-pressed='true']{background:var(--dsw-alias-bg-layer-4);color:var(--dsw-alias-label-primary);font-weight:500;}
+.pstack-models-root{container-type:inline-size;display:flex;flex-direction:column;--pstack-models-mono:ui-monospace,'SF Mono','JetBrains Mono',Menlo,Consolas,monospace;}
+.pstack-models-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:2px 0 14px;}
+.pstack-models-title{margin:0;font-size:15px;font-weight:600;line-height:1.4;letter-spacing:0.01em;color:var(--dsw-alias-label-primary);}
+.pstack-models-scopeBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.pstack-models-scopeGroup{display:inline-flex;gap:2px;padding:2px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);}
+.pstack-models-scopeButton{appearance:none;border:0;height:26px;padding:0 14px;border-radius:var(--dsw-radius-sm);background:transparent;font:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);cursor:pointer;}
+.pstack-models-scopeButton[aria-pressed='true']{background:var(--dsw-alias-bg-layer-4);color:var(--dsw-alias-label-primary);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,0.14);}
 .pstack-models-scopeButton:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;}
 .pstack-models-scopeButton:disabled{cursor:default;opacity:0.4;}
-.pstack-models-projectLabel{display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);}
-.pstack-models-projectLabel .pstack-models-select{width:auto;max-width:240px;}
+.pstack-models-projectLabel{display:inline-flex;align-items:center;min-width:0;}
+.pstack-models-projectSelect{width:auto;max-width:220px;}
 .pstack-models-noProjects{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
-.pstack-models-editors{margin:0;padding:0;border:0;min-width:0;}
-.pstack-models-section{padding:12px 0;border-top:0.5px solid var(--dsw-alias-border-l2);}
-.pstack-models-sectionLabel{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);}
-.pstack-models-tag{display:inline-flex;align-items:center;padding:1px 6px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-sm);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
+.pstack-models-status{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-statusError{color:var(--dsw-alias-state-error-primary);}
+.pstack-models-statusSuccess{color:var(--dsw-alias-state-success-primary);}
+.pstack-models-notices{display:flex;flex-direction:column;gap:6px;margin:0 0 14px;}
+.pstack-models-notice{margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
+.pstack-models-noticeError{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);color:var(--dsw-alias-state-error-primary);}
+.pstack-models-editors{margin:0;padding:0;border:0;min-width:0;display:grid;grid-template-columns:232px minmax(0,1fr);gap:20px;align-items:start;}
+.pstack-models-side{min-width:0;display:flex;flex-direction:column;gap:8px;}
+.pstack-models-sideHead{display:flex;align-items:baseline;gap:6px;padding:0 2px;}
+.pstack-models-sideTitle{margin:0;font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-secondary);}
+.pstack-models-sideCount{font-size:12px;font-weight:400;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-tag{display:inline-flex;align-items:center;margin-left:auto;padding:1px 6px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
 .pstack-models-tagError{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);}
-.pstack-models-profiles{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;}
-.pstack-models-profile{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:5px 10px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;}
-.pstack-models-profileActive{background:var(--dsw-alias-bg-layer-4);font-weight:500;}
+.pstack-models-noActive{margin:0;padding:4px 2px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
+.pstack-models-cards{display:flex;flex-direction:column;gap:8px;}
+.pstack-models-card{border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);padding:9px 10px;}
+.pstack-models-cardActive{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent);background:var(--dsw-alias-bg-layer-3);}
+.pstack-models-cardRow{display:flex;align-items:center;gap:7px;}
+.pstack-models-profile{flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:7px;appearance:none;border:0;padding:0 0 0 14px;background:transparent;font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;}
+.pstack-models-profileActive{padding-left:0;}
+.pstack-models-profileName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pstack-models-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-business-primary);}
+.pstack-models-profileTag{flex:none;padding:1px 7px;border-radius:6px;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);}
+.pstack-models-cardSummary{margin:5px 0 0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-cardActions{display:flex;gap:2px;margin-top:7px;padding-top:7px;border-top:0.5px solid var(--dsw-alias-border-l1);}
 .pstack-models-profile:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;}
 .pstack-models-profile:disabled{opacity:0.4;cursor:default;}
-.pstack-models-profileName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.pstack-models-dot{color:var(--dsw-alias-state-business-primary);}
-.pstack-models-noActive{margin:0 0 8px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
-.pstack-models-nameRow{display:flex;flex-wrap:wrap;gap:8px;}
-.pstack-models-input,.pstack-models-select{height:34px;padding:0 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);}
-.pstack-models-input{flex:1 1 180px;min-width:0;}
-.pstack-models-select{width:100%;min-width:0;}
+.pstack-models-nameRow{display:flex;gap:6px;}
+.pstack-models-input,.pstack-models-select{height:30px;padding:0 24px 0 10px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-primary);}
+.pstack-models-input{flex:1 1 auto;min-width:0;}
+.pstack-models-select{min-width:0;}
 .pstack-models-input:focus-visible,.pstack-models-select:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary);}
 .pstack-models-input:disabled,.pstack-models-select:disabled{color:var(--dsw-alias-label-tertiary);cursor:default;}
-.pstack-models-button{appearance:none;height:34px;padding:5px 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;}
+.pstack-models-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;}
 .pstack-models-button:disabled{opacity:0.4;cursor:default;}
 .pstack-models-button:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;}
+.pstack-models-buttonSmall{height:24px;padding:0 9px;font-size:11.5px;border-radius:7px;}
+.pstack-models-buttonIcon{flex:none;width:26px;height:26px;padding:0;font-size:16px;line-height:1;}
+.pstack-models-buttonGhost{border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary);}
+.pstack-models-buttonDanger{color:var(--dsw-alias-state-error-primary);}
+.pstack-models-buttonPrimary{border-color:transparent;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3);padding:0 16px;font-weight:500;}
 @media (hover:hover){
-  .pstack-models-button:not(:disabled):not(.pstack-models-buttonPrimary):hover{background:var(--dsw-alias-bg-layer-4);}
-  .pstack-models-profile:not(:disabled):hover{background:var(--dsw-alias-bg-layer-4);}
+  .pstack-models-button:not(:disabled):not(.pstack-models-buttonPrimary):hover{background:var(--dsw-alias-card-fill-hover);}
+  .pstack-models-buttonGhost:not(:disabled):hover{color:var(--dsw-alias-label-primary);}
+  .pstack-models-card:not(.pstack-models-cardActive):hover{border-color:var(--dsw-alias-border-l3);}
 }
-.pstack-models-buttonPrimary{border-color:transparent;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3);}
-.pstack-models-buttonSmall{height:28px;padding:3px 10px;font-size:12px;}
-.pstack-models-nameIssue{margin:6px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);}
-.pstack-models-roles{container-type:inline-size;display:flex;flex-direction:column;}
-.pstack-models-rowHead{display:grid;grid-template-columns:minmax(130px,1.1fr) minmax(110px,1fr) minmax(110px,1fr) minmax(90px,1fr) max-content;gap:6px 8px;align-items:center;padding:0 0 8px;}
-.pstack-models-headCell{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
-.pstack-models-row{display:grid;grid-template-columns:minmax(130px,1.1fr) minmax(110px,1fr) minmax(110px,1fr) minmax(90px,1fr) max-content;gap:6px 8px;align-items:center;padding:8px 0;border-top:0.5px solid var(--dsw-alias-border-l2);}
-.pstack-models-cell{min-width:0;}
-.pstack-models-cellRole{min-width:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);}
-.pstack-models-cellSeat{font-size:12px;color:var(--dsw-alias-label-secondary);}
-.pstack-models-actions{display:flex;justify-content:flex-end;gap:6px;}
-.pstack-models-rowIssues{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:4px;}
-@container (max-width:640px){
-  .pstack-models-rowHead{display:none;}
-  .pstack-models-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;}
-  .pstack-models-cellRole{flex:1 1 auto;}
-  .pstack-models-actions{flex:0 0 auto;}
-  .pstack-models-cell{flex:1 1 140px;}
-  .pstack-models-rowIssues{flex:1 1 100%;}
-}
-.pstack-models-footer{display:flex;flex-direction:column;gap:8px;padding-top:16px;border-top:0.5px solid var(--dsw-alias-border-l2);}
-.pstack-models-pathBox{display:flex;align-items:baseline;gap:8px;min-width:0;}
-.pstack-models-pathLabel{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
-.pstack-models-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
-.pstack-models-footerRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-.pstack-models-footerStatus{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;}
+.pstack-models-nameIssue{margin:2px 0 0;font-size:11px;line-height:1.5;color:var(--dsw-alias-state-error-primary);}
+.pstack-models-main{container-type:inline-size;min-width:0;display:flex;flex-direction:column;}
+.pstack-models-group{display:flex;flex-direction:column;}
+.pstack-models-group + .pstack-models-group{margin-top:18px;}
+.pstack-models-groupHead{display:flex;align-items:baseline;gap:8px;margin:0 0 2px;}
+.pstack-models-groupTitle{margin:0;font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-secondary);}
+.pstack-models-groupCount{font-size:12px;font-weight:400;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-groupHint{margin:0 0 8px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-roleCard{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;padding:9px 14px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);}
+.pstack-models-roleCard + .pstack-models-roleCard{margin-top:7px;}
+.pstack-models-roleCard > .pstack-models-seat{flex:1 1 auto;}
+.pstack-models-roleName{flex:none;width:150px;min-width:0;display:flex;flex-direction:column;gap:1px;}
+.pstack-models-roleTitle{font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pstack-models-roleSlug{font-family:var(--pstack-models-mono);font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pstack-models-panelCard{flex-wrap:wrap;align-items:flex-start;}
+.pstack-models-seats{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:6px;padding-top:1px;}
+.pstack-models-seat{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;}
+.pstack-models-seatNo{flex:none;width:44px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-editor{flex:1 1 200px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;}
+.pstack-models-selectProvider{flex:1 1 110px;max-width:170px;}
+.pstack-models-selectModel{flex:1 1 140px;max-width:230px;font-family:var(--pstack-models-mono);font-size:11.5px;}
+.pstack-models-selectEffort{flex:0 1 96px;min-width:88px;}
+.pstack-models-rowIssues{flex-basis:100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;}
+.pstack-models-inheritChip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;font:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);white-space:nowrap;}
+.pstack-models-inheritSlug{font-family:var(--pstack-models-mono);font-size:10.5px;opacity:0.75;}
+.pstack-models-seatFoot{display:flex;align-items:center;justify-content:flex-end;gap:8px;}
+.pstack-models-seatNote{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:16px;padding:10px 2px;border-top:0.5px solid var(--dsw-alias-border-l2);}
+.pstack-models-footerMain{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;}
+.pstack-models-footerStatus{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;min-width:0;}
 .pstack-models-statusLine{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
-.pstack-models-unsaved{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);}
-.pstack-models-applyHint{margin:12px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-unsaved{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-business-primary);}
+.pstack-models-pathBox{display:flex;align-items:baseline;gap:8px;min-width:0;}
+.pstack-models-pathLabel{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-path{min-width:0;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--pstack-models-mono);font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
+.pstack-models-footerActions{display:flex;gap:8px;flex:none;}
+.pstack-models-applyHint{margin:8px 0 0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
 .pstack-models-srOnly{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
+@container (max-width:840px){
+  .pstack-models-editors{grid-template-columns:minmax(0,1fr);}
+}
+@container (max-width:560px){
+  .pstack-models-roleName{width:auto;}
+  .pstack-models-editor{justify-content:flex-start;}
+  .pstack-models-selectProvider,.pstack-models-selectModel,.pstack-models-selectEffort{flex-basis:100%;max-width:none;}
+}
 `
 
     /** The session summary the main view retains, or null; the host's global seat reports it, cwd included. */
@@ -609,7 +729,7 @@ window.__ModuleLoader__.load({
 
       const catalog = useMemo(() => buildCatalog(data?.routes), [data])
       const base = data?.config ?? EMPTY_CONFIG
-      const dirty = draft !== null && canonical(draft) !== canonical(base)
+      const dirty = draft !== null && settingsTextWithoutInherit(draft) !== settingsTextWithoutInherit(base)
       const activeProfile = draft !== null
         && typeof draft.activeProfile === 'string'
         && Object.hasOwn(draft.profiles ?? {}, draft.activeProfile)
@@ -635,7 +755,7 @@ window.__ModuleLoader__.load({
 
       /** Every draft change stores at once, so an unmount cannot outrun a passive effect. */
       function updateDraft(next) {
-        if (canonical(next) !== canonical(base)) writeStoredDraft(data.path, next)
+        if (settingsTextWithoutInherit(next) !== settingsTextWithoutInherit(base)) writeStoredDraft(data.path, next)
         else removeStoredDraft(data.path)
         setDraft(next)
       }
@@ -663,7 +783,7 @@ window.__ModuleLoader__.load({
             if (openPath.current !== body.path) {
               openPath.current = body.path
               const stored = readStoredDraft(body.path)
-              if (stored !== null && canonical(stored) !== canonical(loaded)) {
+              if (stored !== null && settingsTextWithoutInherit(stored) !== settingsTextWithoutInherit(loaded)) {
                 setDraft(stored)
                 setNameDraft(nextProfileName(stored.profiles ?? {}))
                 setRestored(true)
@@ -934,7 +1054,9 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'pstack-models-root' },
         h('style', null, CSS),
-        h(ScopeBar, { t, scope, project, projects: data.projects ?? [], selectReset, busy, onScopeChange, onProjectChange }),
+        h('div', { className: 'pstack-models-head' },
+          h('h2', { className: 'pstack-models-title' }, t('pageTitle')),
+          h(ScopeBar, { t, scope, project, projects: data.projects ?? [], selectReset, busy, onScopeChange, onProjectChange })),
         loading || loadError !== null ? h(StatusLine, { t, loading, loadError }) : null,
         h(Notices, { t, data }),
         restored && dirty
@@ -975,7 +1097,7 @@ window.__ModuleLoader__.load({
     }
 
     function ScopeBar({ t, scope, project, projects, selectReset, busy, onScopeChange, onProjectChange }) {
-      return h('div', { className: 'pstack-models-scopeRow' },
+      return h('div', { className: 'pstack-models-scopeBar' },
         h('div', { className: 'pstack-models-scopeGroup', role: 'group', 'aria-label': t('scopeLabel') },
           h('button', {
             type: 'button',
@@ -994,10 +1116,10 @@ window.__ModuleLoader__.load({
           }, t('scopeUser'))),
         projects.length > 0
           ? h('label', { className: 'pstack-models-projectLabel' },
-              t('projectLabel'),
+              h('span', { className: 'pstack-models-srOnly' }, t('projectLabel')),
               h('select', {
                 key: selectReset,
-                className: 'pstack-models-select',
+                className: 'pstack-models-select pstack-models-projectSelect',
                 value: project ?? '',
                 disabled: busy,
                 onChange: event => onProjectChange(event.target.value),
@@ -1026,27 +1148,37 @@ window.__ModuleLoader__.load({
 
     function ProfileSection({ t, draft, activeProfile, shadowed, nameDraft, nameIssue, busy, onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft }) {
       const entries = Object.entries(draft?.profiles ?? {})
-      const noTarget = activeProfile === null
-      const targetHint = noTarget ? t('needProfile') : undefined
-      return h('section', { className: 'pstack-models-section' },
-        h('div', { className: 'pstack-models-sectionLabel' },
-          h('span', null, t('profilesLabel')),
+      const routes = activeProfile !== null ? draft.profiles[activeProfile].routes ?? {} : {}
+      return h('section', { className: 'pstack-models-side' },
+        h('div', { className: 'pstack-models-sideHead' },
+          h('h3', { className: 'pstack-models-sideTitle' }, t('profilesLabel')),
+          h('span', { className: 'pstack-models-sideCount' }, String(entries.length)),
           shadowed ? h('span', { className: 'pstack-models-tag' }, t('shadowedTag')) : null),
-        noTarget ? h('p', { className: 'pstack-models-noActive' }, t('noActiveProfile')) : null,
-        h('div', { className: 'pstack-models-profiles' },
-          entries.map(([name]) => h('button', {
-            key: name,
-            type: 'button',
-            className: name === activeProfile ? 'pstack-models-profile pstack-models-profileActive' : 'pstack-models-profile',
-            'aria-pressed': name === activeProfile,
-            disabled: busy,
-            onClick: () => onSelectProfile(name),
-          },
-            name === activeProfile
-              ? [h('span', { key: 'dot', className: 'pstack-models-dot', 'aria-hidden': true }, '●'),
-                h('span', { key: 'name', className: 'pstack-models-profileName' }, name),
-                h('span', { key: 'active', className: 'pstack-models-srOnly' }, t('activeProfile'))]
-              : h('span', { className: 'pstack-models-profileName' }, name)))),
+        activeProfile === null ? h('p', { className: 'pstack-models-noActive' }, t('noActiveProfile')) : null,
+        h('div', { className: 'pstack-models-cards' },
+          entries.map(([name]) => {
+            const active = name === activeProfile
+            return h('div', { key: name, className: active ? 'pstack-models-card pstack-models-cardActive' : 'pstack-models-card' },
+              h('div', { className: 'pstack-models-cardRow' },
+                h('button', {
+                  type: 'button',
+                  className: active ? 'pstack-models-profile pstack-models-profileActive' : 'pstack-models-profile',
+                  'aria-pressed': active,
+                  disabled: busy,
+                  onClick: () => onSelectProfile(name),
+                }, active
+                  ? [h('span', { key: 'dot', className: 'pstack-models-dot', 'aria-hidden': true }),
+                    h('span', { key: 'name', className: 'pstack-models-profileName' }, name)]
+                  : h('span', { className: 'pstack-models-profileName' }, name)),
+                active ? h('span', { className: 'pstack-models-profileTag' }, t('activeProfile')) : null),
+              active
+                ? [h('p', { key: 'summary', className: 'pstack-models-cardSummary' }, profileSummary(t, routes)),
+                  h('div', { key: 'actions', className: 'pstack-models-cardActions' },
+                    h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost', disabled: busy, onClick: onDuplicate }, t('duplicateProfile')),
+                    h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost', disabled: busy, onClick: onRename }, t('renameProfile')),
+                    h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost pstack-models-buttonDanger', disabled: busy, onClick: onDelete }, t('deleteProfile')))]
+                : null)
+          })),
         h('div', { className: 'pstack-models-nameRow' },
           h('input', {
             className: 'pstack-models-input',
@@ -1056,10 +1188,7 @@ window.__ModuleLoader__.load({
             disabled: busy,
             onChange: event => onNameDraft(event.target.value),
           }),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: busy, onClick: onNew }, t('newProfile')),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget || busy, title: targetHint, onClick: onDuplicate }, t('duplicateProfile')),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget || busy, title: targetHint, onClick: onRename }, t('renameProfile')),
-          h('button', { type: 'button', className: 'pstack-models-button', disabled: noTarget || busy, title: targetHint, onClick: onDelete }, t('deleteProfile'))),
+          h('button', { type: 'button', className: 'pstack-models-button', disabled: busy, onClick: onNew }, t('newProfile'))),
         nameIssue !== null
           ? h('p', { className: 'pstack-models-nameIssue', role: 'alert' }, t(nameIssue))
           : null)
@@ -1067,41 +1196,58 @@ window.__ModuleLoader__.load({
 
     function RolesTable({ t, catalog, routes, active, rows, busy, onProvider, onModel, onEffort, onAddSeat, onRemoveSeat }) {
       const issueByKey = new Map(rows.map(row => [`${row.role}\u0000${row.seat}`, row.codes]))
-      const body = []
-      if (active !== null) {
-        for (const role of ROLE_ORDER) {
-          const value = routes[role]
-          const seats = roleRows(role, value)
-          const seatCount = Array.isArray(value) ? value.length : 1
-          const limit = SEAT_LIMITS[role] ?? 1
-          for (const row of seats) {
-            body.push(h(RoleRow, {
-              key: `${role}\u0000${row.seatIndex}`,
-              t, catalog, role, row,
-              first: row.seatIndex === 0,
-              addSeat: row.seatIndex === 0 && PANEL_ROLES.has(role),
-              addSeatDisabled: seatCount >= limit,
-              removable: row.removable,
-              busy,
-              codes: issueByKey.get(`${role}\u0000${row.seatIndex}`) ?? [],
-              onProvider, onModel, onEffort, onAddSeat, onRemoveSeat,
-            }))
-          }
-        }
+
+      function seatRow(role, row) {
+        return h(RoleRow, {
+          key: `${role}\u0000${row.seatIndex}`,
+          t, catalog, role, row,
+          first: row.seatIndex === 0,
+          removable: row.removable,
+          busy,
+          codes: issueByKey.get(`${role}\u0000${row.seatIndex}`) ?? [],
+          onProvider, onModel, onEffort, onRemoveSeat,
+        })
       }
-      return h('section', { className: 'pstack-models-section' },
-        h('div', { className: 'pstack-models-sectionLabel' }, t('rolesLabel')),
-        h('div', { className: 'pstack-models-roles' },
-          h('div', { className: 'pstack-models-rowHead' },
-            h('div', { className: 'pstack-models-headCell' }, t('roleColumn')),
-            h('div', { className: 'pstack-models-headCell' }, t('providerColumn')),
-            h('div', { className: 'pstack-models-headCell' }, t('modelColumn')),
-            h('div', { className: 'pstack-models-headCell' }, t('effortColumn')),
-            h('div', { className: 'pstack-models-headCell' })),
-          body))
+
+      function roleCard(role) {
+        const value = routes[role]
+        const seats = roleRows(role, value)
+        const seatCount = Array.isArray(value) ? value.length : 1
+        const limit = SEAT_LIMITS[role] ?? 1
+        const full = seatCount >= limit
+        const name = h('div', { className: 'pstack-models-roleName' },
+          h('span', { className: 'pstack-models-roleTitle' }, t(ROLE_LABELS[role])),
+          h('span', { className: 'pstack-models-roleSlug' }, role))
+        if (!PANEL_ROLES.has(role)) {
+          return h('div', { key: role, className: 'pstack-models-roleCard' }, name, seatRow(role, seats[0]))
+        }
+        return h('div', { key: role, className: 'pstack-models-roleCard pstack-models-panelCard' },
+          name,
+          h('div', { className: 'pstack-models-seats' },
+            seats.map(row => seatRow(role, row)),
+            h('div', { className: 'pstack-models-seatFoot' },
+              full ? h('span', { className: 'pstack-models-seatNote' }, `${t('seatLimitNote')} ${seatCount}/${limit}`) : null,
+              h('button', {
+                type: 'button',
+                className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost',
+                disabled: full || busy,
+                title: full ? t('seatLimitTitle') : undefined,
+                onClick: () => onAddSeat(role),
+              }, t('addSeat')))))
+      }
+
+      const groups = active === null ? [] : ROLE_GROUPS.map(group =>
+        h('div', { key: group.title, className: 'pstack-models-group' },
+          h('div', { className: 'pstack-models-groupHead' },
+            h('h3', { className: 'pstack-models-groupTitle' }, t(group.title)),
+            h('span', { className: 'pstack-models-groupCount' }, String(group.roles.length))),
+          h('p', { className: 'pstack-models-groupHint' }, t(group.hint)),
+          group.roles.map(role => roleCard(role))))
+
+      return h('section', { className: 'pstack-models-main' }, groups)
     }
 
-    function RoleRow({ t, catalog, role, row, first, addSeat, addSeatDisabled, removable, busy, codes, onProvider, onModel, onEffort, onAddSeat, onRemoveSeat }) {
+    function RoleRow({ t, catalog, role, row, first, removable, busy, codes, onProvider, onModel, onEffort, onRemoveSeat }) {
       const label = first ? role : `${t('seatLabel')} ${row.seatIndex + 1}`
       const route = isRouteObject(row.value) ? row.value : null
       const providerId = route !== null
@@ -1142,50 +1288,56 @@ window.__ModuleLoader__.load({
         effortOptions.push(h('option', { key: `unknown-${effortId}`, value: effortId }, effortId))
       }
 
-      return h('div', { className: 'pstack-models-row' },
-        h('div', { className: first ? 'pstack-models-cellRole' : 'pstack-models-cellRole pstack-models-cellSeat' }, label),
-        h('div', { className: 'pstack-models-cell' },
-          h('select', {
-            className: 'pstack-models-select',
+      const editor = route === null
+        ? [h('span', { key: 'chip', className: 'pstack-models-inheritChip' },
+            t('inheritRoute'),
+            h('span', { className: 'pstack-models-inheritSlug' }, INHERIT)),
+          h('button', {
+            key: 'custom',
+            type: 'button',
+            className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost',
+            'aria-label': `${label}: ${t('customRoute')}`,
+            disabled: busy,
+            onClick: () => onProvider(role, row, ''),
+          }, t('customRoute'))]
+        : [h('select', {
+            key: 'provider',
+            className: 'pstack-models-select pstack-models-selectProvider',
             value: providerId,
             disabled: busy,
             'aria-label': `${label}: ${t('providerColumn')}`,
             onChange: event => onProvider(role, row, event.target.value),
-          }, providerOptions)),
-        h('div', { className: 'pstack-models-cell' },
+          }, providerOptions),
           h('select', {
-            className: 'pstack-models-select',
+            key: 'model',
+            className: 'pstack-models-select pstack-models-selectModel',
             value: modelId,
             disabled: !providerChosen || busy,
             'aria-label': `${label}: ${t('modelColumn')}`,
             onChange: event => onModel(role, row, event.target.value),
-          }, modelOptions)),
-        h('div', { className: 'pstack-models-cell' },
+          }, modelOptions),
           h('select', {
-            className: 'pstack-models-select',
+            key: 'effort',
+            className: 'pstack-models-select pstack-models-selectEffort',
             value: effortId,
             disabled: !modelChosen || busy,
             'aria-label': `${label}: ${t('effortColumn')}`,
             onChange: event => onEffort(role, row, event.target.value),
-          }, effortOptions)),
-        h('div', { className: 'pstack-models-actions' },
-          addSeat
-            ? h('button', {
-                type: 'button',
-                className: 'pstack-models-button pstack-models-buttonSmall',
-                disabled: addSeatDisabled || busy,
-                title: addSeatDisabled ? t('seatLimitTitle') : undefined,
-                onClick: () => onAddSeat(role),
-              }, t('addSeat'))
-            : null,
-          removable
-            ? h('button', {
-                type: 'button',
-                className: 'pstack-models-button pstack-models-buttonSmall',
-                disabled: busy,
-                onClick: () => onRemoveSeat(role, row),
-              }, t('removeSeat'))
-            : null),
+          }, effortOptions)]
+
+      return h('div', { className: 'pstack-models-seat' },
+        PANEL_ROLES.has(role) ? h('span', { className: 'pstack-models-seatNo' }, `${t('seatLabel')} ${row.seatIndex + 1}`) : null,
+        h('div', { className: 'pstack-models-editor' }, editor),
+        removable
+          ? h('button', {
+              type: 'button',
+              className: 'pstack-models-button pstack-models-buttonIcon pstack-models-buttonGhost',
+              'aria-label': `${label}: ${t('removeSeat')}`,
+              title: t('removeSeat'),
+              disabled: busy,
+              onClick: () => onRemoveSeat(role, row),
+            }, '×')
+          : null,
         codes.length > 0
           ? h('div', { className: 'pstack-models-rowIssues' },
               codes.map(code => h('span', { key: code, className: 'pstack-models-tag pstack-models-tagError' }, t(code))))
@@ -1208,13 +1360,14 @@ window.__ModuleLoader__.load({
         }
       }
       return h('div', { className: 'pstack-models-footer' },
-        h('div', { className: 'pstack-models-pathBox' },
-          h('span', { className: 'pstack-models-pathLabel' }, t('filePathLabel')),
-          h('span', { className: 'pstack-models-path', title: path }, path)),
-        h('div', { className: 'pstack-models-footerRow' },
+        h('div', { className: 'pstack-models-footerMain' },
           h('div', { className: 'pstack-models-footerStatus' },
             status !== null ? h('p', { className: statusClass, role: statusRole }, status) : null,
             dirty ? h('p', { className: 'pstack-models-unsaved' }, `● ${t('unsaved')}`) : null),
+          h('div', { className: 'pstack-models-pathBox' },
+            h('span', { className: 'pstack-models-pathLabel' }, t('filePathLabel')),
+            h('span', { className: 'pstack-models-path', title: path }, path))),
+        h('div', { className: 'pstack-models-footerActions' },
           h('button', {
             type: 'button',
             className: 'pstack-models-button',
