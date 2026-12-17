@@ -50,6 +50,9 @@ window.__ModuleLoader__.load({
     ]
     const EMPTY_CONFIG = { version: 2, profiles: {} }
     const RESERVED_PROFILE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
+    // <option> value of the no-active-profile placeholder. The NUL prefix
+    // cannot collide with a real profile name, not even the "" name.
+    const NO_ACTIVE_PROFILE = '\u0000no-active-profile'
     const DRAFT_STORAGE_PREFIX = '@tanyun/pstack-dsh#models-draft:'
     const DRAFT_STORAGE_VERSION = 1
 
@@ -1168,6 +1171,9 @@ window.__ModuleLoader__.load({
           if (!window.confirm(t('reloadConfirm'))) return
           discardDraft()
         }
+        // A reload drops an in-progress inline flow, so it cannot confirm
+        // a generated name against the draft the reload threw away.
+        closeManageFlow(base.profiles)
         await refresh()
       }
 
@@ -1176,8 +1182,8 @@ window.__ModuleLoader__.load({
       }
 
       function onPickProfile(name) {
-        if (name === '' || !Object.hasOwn(draft.profiles ?? {}, name)) return
-        if (onSelectProfile(name)) setManageMode(null)
+        if (name === NO_ACTIVE_PROFILE || !Object.hasOwn(draft.profiles ?? {}, name)) return
+        if (onSelectProfile(name)) closeManageFlow(draft.profiles)
       }
 
       function onBudgetChange(value) {
@@ -1209,9 +1215,14 @@ window.__ModuleLoader__.load({
       }
 
       function onManageCancel() {
+        closeManageFlow(draft.profiles)
+      }
+
+      /** Closing the inline flow drops its row, its alert, and its input at once. */
+      function closeManageFlow(profiles) {
         setManageMode(null)
         setNameIssue(null)
-        setNameDraft(nextProfileName(draft.profiles ?? {}))
+        setNameDraft(nextProfileName(profiles ?? {}))
       }
 
       if (compact) {
@@ -1665,7 +1676,7 @@ window.__ModuleLoader__.load({
       }
       const profileOptions = [
         ...(activeProfile === null
-          ? [h('option', { key: 'none', value: '', disabled: true }, t('noActiveProfile'))]
+          ? [h('option', { key: 'none', value: NO_ACTIVE_PROFILE, disabled: true }, t('noActiveProfile'))]
           : []),
         ...entries.map(([name]) => h('option', { key: name, value: name }, name)),
       ]
@@ -1680,7 +1691,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'pstack-models-dot', 'aria-hidden': true }),
               h('select', {
                 className: 'pstack-models-select pstack-models-cProfileSelect',
-                value: activeProfile ?? '',
+                value: activeProfile ?? NO_ACTIVE_PROFILE,
                 disabled: busy || entries.length === 0,
                 'aria-label': t('activeProfileRowTitle'),
                 onChange: event => onPickProfile(event.target.value),
@@ -1853,6 +1864,7 @@ window.__ModuleLoader__.load({
         PANEL_ROLES,
         SEAT_LIMITS,
         EMPTY_CONFIG,
+        NO_ACTIVE_PROFILE,
         canonical,
         clone,
         nextProfileName,

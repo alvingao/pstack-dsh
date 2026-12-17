@@ -2480,7 +2480,8 @@ test('the compact budget select disables while no profile is active and enables 
   const fetch = userFileFetch({ config: { version: 2, profiles: { large: { routes: {} } } } })
   const page = mountCompact(fetch)
   await page.settle()
-  assert.equal(activeProfileSelect(page).props.value, '', 'no profile is active on load')
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'no profile is active on load')
   assert.equal(budgetSelect(page).props.disabled, true, 'the budget select disables without an active profile')
   page.unmount()
 
@@ -2495,20 +2496,22 @@ test('the compact active-profile select renders a truthful disabled placeholder 
   const fetch = userFileFetch({ config: { version: 2, profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
   const page = mountCompact(fetch)
   await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
   const select = activeProfileSelect(page)
-  assert.equal(select.props.value, '', 'the select value stays empty without an active profile')
+  assert.equal(select.props.value, NO_ACTIVE_PROFILE, 'the select value carries the sentinel without an active profile')
   const [placeholder, ...profiles] = select.children
   assert.equal(placeholder.props.value, select.props.value, 'the select value matches the selected placeholder option')
+  assert.equal(placeholder.props.value, NO_ACTIVE_PROFILE, 'the placeholder value is a sentinel no real name can collide with')
   assert.equal(placeholder.props.disabled, true, 'the placeholder option is disabled')
   assert.equal(placeholder.children.join(''), 'noActiveProfile', 'the placeholder shows the localized no-active message')
   assert.deepEqual(profiles.map(option => option.props.value), ['large', 'cheap'], 'the real profiles follow the placeholder')
 
-  choose(select, '')
+  choose(select, NO_ACTIVE_PROFILE)
   await page.settle()
-  assert.equal(activeProfileSelect(page).props.value, '', 'the placeholder value never switches the profile')
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'the placeholder value never switches the profile')
   choose(activeProfileSelect(page), 'gone')
   await page.settle()
-  assert.equal(activeProfileSelect(page).props.value, '', 'a name outside the profiles never switches the profile')
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'a name outside the profiles never switches the profile')
 
   choose(activeProfileSelect(page), 'cheap')
   await page.settle()
@@ -2523,11 +2526,12 @@ test('a deleted active profile leaves the placeholder and one pick reactivates t
   const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
   const page = mountCompact(fetch)
   await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
   manageTrigger(page, 'deleteProfile').props.onClick()
   await page.settle()
   let select = activeProfileSelect(page)
-  assert.equal(select.props.value, '', 'the deleted profile leaves the placeholder selected')
-  assert.deepEqual(select.children.map(option => option.props.value), ['', 'cheap'], 'the placeholder heads the option list')
+  assert.equal(select.props.value, NO_ACTIVE_PROFILE, 'the deleted profile leaves the placeholder selected')
+  assert.deepEqual(select.children.map(option => option.props.value), [NO_ACTIVE_PROFILE, 'cheap'], 'the placeholder heads the option list')
   assert.equal(select.children[0].props.disabled, true, 'the placeholder stays disabled after the delete')
 
   choose(select, 'cheap')
@@ -2542,6 +2546,7 @@ test('the compact manage row creates, renames, and deletes profiles inline', asy
   const fetch = userFileFetch({ config: COMPACT_CONFIG })
   const page = mountCompact(fetch)
   await page.settle()
+  const { NO_ACTIVE_PROFILE } = page.module.helpers
   const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
   assert.equal(nameInput(), undefined, 'no inline row before a manage trigger')
 
@@ -2583,12 +2588,103 @@ test('the compact manage row creates, renames, and deletes profiles inline', asy
   manageTrigger(page, 'deleteProfile').props.onClick()
   await page.settle()
   assert.deepEqual(page.confirmCalls, ['deleteProfileConfirm'], 'the delete asks with the localized message')
-  assert.equal(activeProfileSelect(page).props.value, '', 'the deleted profile leaves no active profile')
+  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'the deleted profile leaves the placeholder')
   assert.equal(openRoleHeads(page).length + findElements(page.tree(), node => typeof node.props['aria-expanded'] === 'boolean').length, 0, 'no role rows without a profile')
   assert.ok(
     findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-noActive'))[0],
     'the no-active-profile message shows',
   )
+  page.unmount()
+})
+
+test('the compact select activates an existing blank-name profile and keeps the placeholder distinct', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'ok', profiles: { ok: { routes: {} }, '': { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  assert.deepEqual(
+    activeProfileSelect(page).children.map(option => option.props.value),
+    ['ok', ''],
+    'the blank name stays a real selectable option beside its siblings',
+  )
+  choose(activeProfileSelect(page), '')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, '', 'the blank-name profile activates through the select')
+  assert.equal(budgetSelect(page).props.disabled, false, 'the activation enables the budget editor for the blank-name profile')
+  page.unmount()
+
+  const noneActive = userFileFetch({ config: { version: 2, profiles: { '': { routes: {} }, ok: { routes: {} } } } })
+  const nonePage = mountCompact(noneActive)
+  await nonePage.settle()
+  const { NO_ACTIVE_PROFILE } = nonePage.module.helpers
+  const select = activeProfileSelect(nonePage)
+  assert.equal(select.props.value, NO_ACTIVE_PROFILE, 'the placeholder state shows the sentinel, never the "" name')
+  assert.equal(select.children[0].props.value, NO_ACTIVE_PROFILE, 'the placeholder option carries the sentinel value')
+  assert.equal(select.children[0].props.disabled, true, 'the placeholder option stays disabled')
+  choose(select, '')
+  await nonePage.settle()
+  assert.equal(activeProfileSelect(nonePage).props.value, '', 'a real blank-name profile still activates from the placeholder state')
+  nonePage.unmount()
+})
+
+test('a profile pick closes the inline manage row and clears its validation alert', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: '' } })
+  await page.settle()
+  manageRowButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => node.props.role === 'alert' && node.children.join('') === 'nameBlank')[0],
+    'the blank confirm keeps the row open with its alert',
+  )
+  choose(activeProfileSelect(page), 'cheap')
+  await page.settle()
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the pick switches the active profile')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input').length,
+    0,
+    'the pick closes the manage row',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.props.role === 'alert' && String(node.props.className ?? '').includes('pstack-models-nameIssue')).length,
+    0,
+    'the pick clears the stale validation alert',
+  )
+  page.unmount()
+})
+
+test('a confirmed restore closes the inline manage flow so it cannot confirm a generated name', async () => {
+  const fetch = userFileFetch({ config: COMPACT_CONFIG })
+  const page = mountCompact(fetch)
+  await page.settle()
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  nameInput().props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+  choose(budgetSelect(page), 'medium')
+  await page.settle()
+  buttonByText(page.tree(), 'restoreButton').props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['reloadConfirm'], 'the restore asks with the localized message')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'input').length,
+    0,
+    'the restore closes the in-progress manage row',
+  )
+  assert.equal(
+    findElements(page.tree(), node => node.props.role === 'alert' && String(node.props.className ?? '').includes('pstack-models-nameIssue')).length,
+    0,
+    'the restore clears the manage alert',
+  )
+  assert.equal(activeProfileSelect(page).props.value, 'large', 'the restore keeps the active profile unchanged')
+  assert.equal(budgetSelect(page).props.value, 'large', 'the restore drops the budget edit')
+  manageTrigger(page, 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'profile', 'the next inline flow starts from the reset free name')
   page.unmount()
 })
 
