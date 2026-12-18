@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 import { handleModelsApi } from '../lib/models-api.js'
-import { ROLE_ORDER, SEAT_LIMITS, readConfig, writeConfig } from '../lib/models.js'
+import { ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, writeConfig } from '../lib/models.js'
 import { routesFile } from '../lib/routes.js'
 import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage, FakeNode } from './helpers/models-page.js'
 import { withEnv } from './helpers/env.js'
@@ -100,80 +100,6 @@ function applyClient(module) {
   }
   module.apply(ctx)
   return { registrations, localeCalls, effects, registeredDicts }
-}
-
-function loadClientWithReact(React) {
-  const loads = []
-  const require = id => {
-    if (id === 'react') return React
-    throw new Error(`unexpected require: ${id}`)
-  }
-  const sandbox = {
-    window: { __ModuleLoader__: { load: definition => loads.push(definition) } },
-    require,
-    console,
-    fetch: () => Promise.reject(new Error('fetch must not run at load time')),
-    URLSearchParams,
-    confirm: () => true,
-  }
-  vm.runInContext(source, vm.createContext(sandbox), { filename: 'client.js' })
-  assert.equal(loads.length, 1, 'expected exactly one module load')
-  return loads[0].factory(require)
-}
-
-function renderModelsForm(overrides = {}) {
-  const data = overrides.data ?? {
-    path: '/home/.dsh/pstack-models.json',
-    exists: true,
-    sourceVersion: 2,
-    config: { version: 2, activeProfile: 'a', profiles: { a: { routes: {} } } },
-    projects: overrides.projects ?? [],
-    routes: [],
-    shadowedBy: null,
-    envOverride: null,
-  }
-  const states = [
-    'user',
-    null,
-    data,
-    overrides.draft ?? plain(data.config),
-    null,
-    overrides.loading ?? false,
-    '',
-    null,
-    overrides.saveState ?? null,
-    0,
-  ]
-  let cursor = 0
-  const React = {
-    createElement(type, props, ...children) {
-      return { type, props: props ?? {}, children }
-    },
-    useState(initial) {
-      const value = cursor < states.length ? states[cursor] : initial
-      cursor += 1
-      return [value, () => {}]
-    },
-    useEffect() {
-      return undefined
-    },
-    useMemo(factory) {
-      return factory()
-    },
-    useCallback(factory) {
-      return factory()
-    },
-    useRef(initial) {
-      return { current: initial }
-    },
-    useId() {
-      return 'client-test'
-    },
-  }
-  const module = loadClientWithReact(React)
-  const { registrations } = applyClient(module)
-  const page = registrations[0].component({ t: key => key, view: 'page' })
-  return page.type(page.props)
 }
 
 function findElements(node, predicate, found = []) {
@@ -471,6 +397,7 @@ test('save is blocked while a load is in flight and enabled for a version-1 migr
   assert.equal(saveBlocked({ ...base, blankName: true }), true)
   assert.equal(saveBlocked({ ...base, dirty: false, migration: false }), true, 'a clean version-2 draft does not save')
   assert.equal(saveBlocked({ ...base, dirty: false, migration: true }), false, 'a version-1 file migrates without an edit')
+  assert.equal(saveBlocked({ ...base, sessionMismatch: true }), true, 'a document the view left its session for does not save')
 })
 
 test('client role constants stay in parity with the format module', () => {
@@ -494,57 +421,82 @@ test('a profile switch keeps every profile edit and changes the active profile',
   const switched = withSwitchedProfile(draft, 'b')
   assert.equal(switched.activeProfile, 'b', 'the chosen profile becomes active')
   assert.deepEqual(plain(switched.profiles), plain(draft.profiles), 'every profile keeps its edits')
+  const cleared = withSwitchedProfile(draft, null)
+  assert.equal(Object.hasOwn(cleared, 'activeProfile'), false, 'a non-string name removes the pointer key')
+  assert.deepEqual(plain(cleared.profiles), plain(draft.profiles), 'removing the pointer keeps every profile edit')
   assert.deepEqual(plain(draft), frozen, 'the draft is not mutated')
 })
 
-test('one editors fieldset disables every editing control while a save runs', () => {
-  const idle = renderModelsForm()
-  const saving = renderModelsForm({ saveState: { kind: 'saving' } })
-  const fieldsets = findElements(saving, node => node.type === 'fieldset')
+test('one editors fieldset disables every editing control while a save runs', async () => {
+  const fetch = heldPutFetch({ config: TWO_ROLE_CONFIG })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  const fieldsets = findElements(page.tree(), node => node.type === 'fieldset')
   assert.equal(fieldsets.length, 1, 'exactly one fieldset wraps the editors')
   assert.equal(fieldsets[0].props.className, 'pstack-models-editors')
   assert.equal(fieldsets[0].props.disabled, true, 'the fieldset is disabled while a save runs')
   assert.deepEqual(
-    fieldsets[0].children.map(child => child.type.name),
-    ['ProfileSection', 'RolesTable'],
+    fieldsets[0].children.map(child => child.type),
+    ['section', 'section'],
     'the fieldset wraps the profile and roles editors',
-  )
-  assert.equal(
-    findElements(idle, node => node.type === 'fieldset')[0].props.disabled,
-    false,
-    'the fieldset is enabled when no save runs',
   )
   const reset = source.match(/\.pstack-models-editors\{[^}]*\}/)?.[0] ?? ''
   for (const declaration of ['margin:0', 'padding:0', 'border:0', 'min-width:0']) {
     assert.ok(reset.includes(declaration), `the fieldset reset sets ${declaration}`)
   }
+  fetch.releasePut()
+  await page.settle()
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'fieldset')[0].props.disabled,
+    false,
+    'the fieldset is enabled when no save runs',
+  )
+  page.unmount()
 })
 
-test('a load in flight makes every editing control read-only', () => {
+test('a load in flight makes every editing control read-only', async () => {
   const routes = Object.fromEntries(ROLE_ORDER.map(role => [role, { provider: 'p', model: 'm' }]))
-  const draft = { version: 2, activeProfile: 'a', profiles: { a: { routes } } }
-  const projects = [{ path: '/proj', title: 'proj' }]
-  const controls = loading => {
-    const tree = renderModelsForm({ loading, projects, draft })
-    const bar = findElements(tree, node => typeof node.type === 'function' && 'onScopeChange' in node.props)[0]
-    const renderedBar = bar.type(bar.props)
-    const byLabel = label => findElements(renderedBar, node => node.type === 'button')
-      .find(button => button.children.join('') === label)
-    const section = findElements(tree, node => typeof node.type === 'function' && 'onSelectProfile' in node.props)[0]
-    const renderedSection = section.type(section.props)
-    const table = findElements(tree, node => typeof node.type === 'function' && 'routes' in node.props && 'onProvider' in node.props)[0]
-    const rows = findElements(table.type(table.props), node => typeof node.type === 'function' && 'row' in node.props)
+  const fetch = userFileFetch({
+    config: { version: 2, activeProfile: 'a', profiles: { a: { routes } } },
+    projects: [{ path: '/proj', title: 'proj' }],
+  })
+  let session = { id: 'session-a' }
+  const held = { get: null }
+  const impl = async (url, init = {}) => {
+    const response = await fetch.impl(url, init)
+    if ((init.method ?? 'GET') === 'GET' && String(url).includes('session=session-b')) {
+      const body = await response.json()
+      return await new Promise(resolve => {
+        held.get = { release: () => resolve({ ok: response.ok, status: response.status, json: async () => body }) }
+      })
+    }
+    return response
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => true, useSessions: () => session })
+  await page.settle()
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.ok(held.get, 'the session change load is in flight')
+  const controls = () => {
+    const bar = findElements(page.tree(), node => node.type === 'button'
+      && String(node.props.className ?? '').includes('pstack-models-scopeButton'))
+    const byLabel = label => bar.find(button => button.children.join('') === label)
     return {
       scopeProject: byLabel('scopeProject'),
       scopeUser: byLabel('scopeUser'),
-      projectSelect: findElements(renderedBar, node => node.type === 'select')[0],
-      fieldset: findElements(tree, node => node.type === 'fieldset')[0],
-      chips: findElements(renderedSection, node => node.type === 'button'
-        && String(node.props.className).includes('pstack-models-profile')),
-      selects: rows.flatMap(row => findElements(row.type(row.props), node => node.type === 'select')),
+      projectSelect: findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] === undefined)[0],
+      fieldset: findElements(page.tree(), node => node.type === 'fieldset')[0],
+      chips: findElements(page.tree(), node => node.type === 'button'
+        && String(node.props.className ?? '').includes('pstack-models-profile')),
+      selects: findElements(page.tree(), node => node.type === 'select' && node.props['aria-label'] !== undefined),
     }
   }
-  const during = controls(true)
+  const during = controls()
   assert.equal(during.scopeProject.props.disabled, true, 'the project scope button is disabled while loading')
   assert.equal(during.scopeUser.props.disabled, true, 'the user scope button is disabled while loading')
   assert.equal(during.projectSelect.props.disabled, true, 'the project select is disabled while loading')
@@ -555,7 +507,9 @@ test('a load in flight makes every editing control read-only', () => {
   for (const select of during.selects) {
     assert.equal(select.props.disabled, true, 'a role select is disabled while loading')
   }
-  const idle = controls(false)
+  held.get.release()
+  await page.settle()
+  const idle = controls()
   assert.equal(idle.scopeProject.props.disabled, false, 'the project scope button is enabled when idle')
   assert.equal(idle.scopeUser.props.disabled, false, 'the user scope button is enabled when idle')
   assert.equal(idle.projectSelect.props.disabled, false, 'the project select is enabled when idle')
@@ -653,20 +607,36 @@ test('the hidden notice names each profile and a blank name gets a notice', () =
   assert.equal(dicts.zh.nameBlankNotice, '有一个预设名称为空，请重命名。')
 })
 
-test('the project scope button is disabled when no project is open', () => {
-  const scopeButtons = tree => {
-    const bar = findElements(tree, node => typeof node.type === 'function' && 'onScopeChange' in node.props)[0]
-    const rendered = bar.type(bar.props)
-    const byLabel = label => findElements(rendered, node => node.type === 'button')
-      .find(button => button.children.join('') === label)
+test('the project scope button is disabled when no project is open', async () => {
+  const scopeButtons = page => {
+    const rendered = findElements(page.tree(), node => node.type === 'button'
+      && String(node.props.className ?? '').includes('pstack-models-scopeButton'))
+    const byLabel = label => rendered.find(button => button.children.join('') === label)
     return { project: byLabel('scopeProject'), user: byLabel('scopeUser') }
   }
-  const empty = scopeButtons(renderModelsForm({ projects: [] }))
-  assert.equal(empty.project.props.disabled, true, 'no project disables the project button')
-  assert.equal(empty.project.props.title, 'noProjects', 'the title explains the disabled state')
-  assert.equal(empty.user.props.disabled, false, 'the user button stays enabled')
-  const open = scopeButtons(renderModelsForm({ projects: [{ path: '/proj', title: 'proj' }] }))
-  assert.equal(open.project.props.disabled, false, 'an open project keeps the button enabled')
+  const empty = mountModelsPage({ fetch: userFileFetch({ projects: [] }).impl, confirm: () => true })
+  await empty.settle()
+  const emptyButtons = scopeButtons(empty)
+  assert.equal(emptyButtons.project.props.disabled, true, 'no project disables the project button')
+  assert.equal(emptyButtons.project.props.title, 'noProjects', 'the title explains the disabled state')
+  assert.equal(emptyButtons.user.props.disabled, false, 'the user button stays enabled')
+  empty.unmount()
+  const open = mountModelsPage({ fetch: userFileFetch({ projects: [{ path: '/proj', title: 'proj' }] }).impl, confirm: () => true })
+  await open.settle()
+  const openButtons = scopeButtons(open)
+  assert.equal(openButtons.project.props.disabled, false, 'an open project keeps the button enabled')
+  open.unmount()
+})
+
+test('every role renders once as a card row with its raw slug', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'a', profiles: { a: { routes: {} } } } })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  const slugs = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-roleSlug'))
+    .map(node => node.children.join(''))
+  assert.equal(slugs.length, ROLE_ORDER.length)
+  assert.deepEqual([...slugs].sort(), [...ROLE_ORDER].sort())
+  page.unmount()
 })
 
 const CATALOG_ROUTE = { provider: 'p', providerName: 'P', model: 'm', modelName: 'M', efforts: ['high', 'low'], defaultEffort: 'high' }
@@ -851,6 +821,104 @@ test('a different session id for the same path restores the draft', async () => 
   second.unmount()
 })
 
+test('a restore keeps the stored pointer and overwrites a moved disk silently', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }
+  const inner = mutableDiskFetch(config)
+  const storage = createSessionStorage()
+  const first = mountModelsPage({ fetch: inner.impl, confirm: () => true, sessionStorage: storage })
+  await first.settle()
+  clickProfile(first, 'cheap')
+  await first.settle()
+  assert.equal(activeProfileName(first), 'cheap', 'the clean switch moved the pointer on its write')
+  editEffort(first, 'low')
+  await first.settle()
+  assert.equal(storage.length, 1, 'the dirty draft keeps its stored mirror')
+  first.unmount()
+
+  inner.setDisk({
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': { provider: 'q', model: 'm2', reasoning_effort: 'high' } } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  })
+  const second = mountModelsPage({ fetch: inner.impl, confirm: () => false, sessionStorage: storage })
+  await second.settle()
+  assert.equal(activeProfileName(second), 'cheap', 'the restore keeps the stored pointer')
+  assert.equal(effortValue(second), 'low', 'the restore keeps the content edit')
+  assert.ok(restoreNotice(second), 'the restored draft shows the notice')
+  assert.equal(second.confirmCalls.length, 0, 'the restore asks nothing')
+
+  saveButton(second).props.onClick()
+  await second.settle()
+  assert.deepEqual(second.confirmCalls, [], 'the save over the moved disk asks nothing')
+  assert.equal(inner.puts.length, 2, 'the switch write and the save are the only writes')
+  assert.equal(inner.puts[1].config.activeProfile, 'cheap', 'the save lands the stored pointer')
+  assert.equal(inner.puts[1].config.profiles.cheap.routes['bug-fix'].reasoning_effort, 'low', 'the save lands the content edit')
+  assert.deepEqual(statusTexts(second), ['saveSuccess'], 'the save completes')
+  assert.equal(storage.length, 0, 'the save clears the stored draft')
+  second.unmount()
+})
+
+test('a restored draft overwrites an external change silently', async () => {
+  const external = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'q', model: 'm2', reasoning_effort: 'high' } } } },
+  }
+  const fetch = mutableDiskFetch(USER_CONFIG)
+  const storage = createSessionStorage()
+  const first = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await first.settle()
+  editEffort(first, 'low')
+  await first.settle()
+  first.unmount()
+  assert.equal(storage.length, 1, 'the edit stored its draft')
+
+  fetch.setDisk(external)
+  const second = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await second.settle()
+  assert.equal(effortValue(second), 'low', 'the stored draft restores')
+  assert.ok(restoreNotice(second), 'the restore notice is visible')
+  assert.equal(second.confirmCalls.length, 0, 'the restore asks nothing')
+
+  saveButton(second).props.onClick()
+  await second.settle()
+  assert.deepEqual(second.confirmCalls, [], 'the save over the external change asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the save writes the draft without a check request')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the save lands the stored edit')
+  assert.equal(storage.length, 0, 'the save clears the stored draft')
+  second.unmount()
+})
+
+test('a restored draft saves silently when the file is unchanged', async () => {
+  const fetch = mutableDiskFetch(USER_CONFIG)
+  const storage = createSessionStorage()
+  const first = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await first.settle()
+  editEffort(first, 'low')
+  await first.settle()
+  first.unmount()
+
+  const second = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await second.settle()
+  assert.equal(effortValue(second), 'low', 'the stored draft restores')
+  saveButton(second).props.onClick()
+  await second.settle()
+  assert.deepEqual(second.confirmCalls, [], 'an unchanged file saves silently')
+  assert.equal(fetch.puts.length, 1, 'the save writes the draft')
+  assert.equal(storage.length, 0, 'the save clears the stored draft')
+  second.unmount()
+})
+
 test('an in-place same-file project change shows no restore notice and keeps the editing state', async () => {
   const fetch = userFileFetch({ projects: [{ path: '/one', title: 'one' }, { path: '/two', title: 'two' }] })
   const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
@@ -916,6 +984,42 @@ test('a session change on the mounted page shows no restore notice', async () =>
   assert.ok(
     fetch.requests.some(request => request.includes('session=session-b')),
     'the page still refreshes the catalog for the new session',
+  )
+  page.unmount()
+})
+
+test('a same-path refresh keeps the dirty draft and a save overwrites the external change', async () => {
+  const fetch = mutableDiskFetch(USER_CONFIG)
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  const external = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'q', model: 'm2', reasoning_effort: 'high' } } } },
+  }
+  fetch.setDisk(external)
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(effortValue(page), 'low', 'the refresh keeps the draft')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the refresh keeps the draft dirty',
+  )
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the save over the external change asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the save writes the draft without a check request')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the save overwrites the external edit')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page is clean after the save',
   )
   page.unmount()
 })
@@ -1046,6 +1150,62 @@ test('a save that completes after an unmount keeps the newer page draft', async 
   const third = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
   await third.settle()
   assert.equal(selectByLabel(third.tree(), 'swarm workers: effortColumn').props.value, 'low', 'the newer draft is offered back on the next open')
+  third.unmount()
+})
+
+test('a failed switch after an unmount keeps the newer page draft', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }
+  const inner = mutableDiskFetch(config)
+  let failPut = false
+  let releasePut = null
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const verdict = await new Promise(resolve => { releasePut = () => resolve(failPut ? 'fail' : 'pass') })
+      if (verdict === 'fail') {
+        return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+      }
+    }
+    return inner.impl(url, init)
+  }
+  const storage = createSessionStorage()
+  const first = mountModelsPage({ fetch: impl, confirm: () => false, sessionStorage: storage })
+  await first.settle()
+  clickProfile(first, 'cheap')
+  await first.settle()
+  assert.equal(activeProfileName(first), 'large', 'the page keeps the file pointer while the write is in flight')
+  assert.equal(storage.length, 0, 'a clean switch stores no draft while the write is in flight')
+  first.unmount()
+
+  const second = mountModelsPage({ fetch: impl, confirm: () => false, sessionStorage: storage })
+  await second.settle()
+  editEffort(second, 'low')
+  await second.settle()
+  assert.equal(storage.length, 1, 'the newer page stored its draft')
+
+  failPut = true
+  releasePut()
+  await second.settle()
+  assert.equal(storage.length, 1, 'the stale revert does not delete the newer stored draft')
+  assert.deepEqual(JSON.parse(storage.getItem(storage.key(0))).config, {
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'low' } } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }, 'the stored draft keeps the newer edit')
+
+  const third = mountModelsPage({ fetch: impl, confirm: () => false, sessionStorage: storage })
+  await third.settle()
+  assert.equal(effortValue(third), 'low', 'the newer draft is offered back')
+  assert.equal(activeProfileName(third), 'large', 'the newer draft restores with the unswitched pointer')
   third.unmount()
 })
 
@@ -1758,7 +1918,7 @@ test('the state settled after the loop saves into the loaded file only', async (
   await page.settle()
   saveButton(page).props.onClick()
   await page.settle()
-  assert.deepEqual(page.confirmCalls, ['saveConfirm'], 'only the save asks anything')
+  assert.deepEqual(page.confirmCalls, [], 'the unchanged file saves without a confirm')
   assert.equal(puts.length, 1, 'one save leaves the page')
   assert.equal(puts[0].scope, 'project')
   assert.equal(puts[0].project, fetch.projectOld, 'the save writes the loaded project, not the failed pick')
@@ -1835,11 +1995,46 @@ function mutableDiskFetch(initial) {
   return { requests, puts, impl, setDisk: value => { disk = value }, disk: () => disk }
 }
 
-test('save confirms against the file state at save time', async () => {
+function serverFileFetch({ disk = null, routes = [CATALOG_ROUTE] } = {}) {
+  const requests = []
+  const puts = []
+  const path = '/home/.dsh/pstack-models.json'
+  let fileText = disk === null ? null : JSON.stringify(disk)
+  const deps = {
+    readConfig: () => {
+      if (fileText === null) return { exists: false, config: null, sourceVersion: null, error: null }
+      try {
+        return { exists: true, config: parseConfig(fileText), sourceVersion: 2, error: null }
+      } catch (error) {
+        return { exists: true, config: null, sourceVersion: null, error: error.message }
+      }
+    },
+    writeConfig: async (p, config) => { fileText = serializeConfig(config) },
+    projectFile: project => `${project}/.dsh/pstack-models.json`,
+    exists: () => fileText !== null,
+    isDirectory: () => true,
+    catalog: { selectionEnabled: true, routes },
+    projects: [],
+    envOverride: null,
+    userFile: path,
+  }
+  return {
+    requests,
+    puts,
+    impl: async (url, init = {}) => {
+      requests.push(`${init.method ?? 'GET'} ${url}`)
+      if ((init.method ?? 'GET') === 'PUT') puts.push(JSON.parse(init.body))
+      const result = await handleModelsApi({ method: init.method ?? 'GET', url, body: init.body }, deps)
+      return { ok: result.status === 200, status: result.status, json: async () => result.body }
+    },
+    disk: () => (fileText === null ? null : JSON.parse(fileText)),
+  }
+}
+
+test('a save over an externally changed file asks nothing and writes the draft', async () => {
   const external = { version: 2, activeProfile: 'setup', profiles: { setup: { routes: { 'bug-fix': 'inherit-parent' } } } }
   const fetch = mutableDiskFetch(null)
-  let confirmAnswer = false
-  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => confirmAnswer })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
   await page.settle()
   findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'newProfile')[0].props.onClick()
   await page.settle()
@@ -1848,27 +2043,21 @@ test('save confirms against the file state at save time', async () => {
   fetch.setDisk(external)
   saveButton(page).props.onClick()
   await page.settle()
-  assert.deepEqual(page.confirmCalls, ['saveConfirm'], 'a file written after the load still asks before the save overwrites it')
-  assert.equal(fetch.puts.length, 0, 'a declined confirm sends no PUT')
-  assert.deepEqual(fetch.disk(), external, 'the external file is unchanged')
-  assert.ok(
-    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
-    'the draft stays after the declined save',
-  )
-
-  confirmAnswer = true
-  page.confirmCalls.length = 0
-  fetch.setDisk(external)
-  saveButton(page).props.onClick()
-  await page.settle()
-  assert.deepEqual(page.confirmCalls, ['saveConfirm'], 'an accepted confirm saves once')
-  assert.equal(fetch.puts.length, 1, 'the accepted confirm sends the PUT')
+  assert.deepEqual(page.confirmCalls, [], 'a file written after the load asks nothing before the save overwrites it')
+  assert.equal(fetch.puts.length, 1, 'the save sends the PUT without a check request')
   assert.equal(fetch.puts[0].config.profiles.profile.routes['bug-fix'], undefined, 'the save wrote the page draft')
   assert.equal(fetch.disk().activeProfile, 'profile', 'the save replaced the external file')
+  assert.equal(fetch.disk().profiles.setup, undefined, 'the external content is gone')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save reports success')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page is clean after the save',
+  )
   page.unmount()
 })
 
-test('save asks no confirm when the file is gone at save time', async () => {
+test('a save on an absent file asks nothing and creates the file', async () => {
   const fetch = mutableDiskFetch(USER_CONFIG)
   const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
   await page.settle()
@@ -1884,56 +2073,846 @@ test('save asks no confirm when the file is gone at save time', async () => {
   page.unmount()
 })
 
-test('a failed existence check aborts the save without overwriting', async () => {
-  const external = { version: 2, activeProfile: 'setup', profiles: { setup: { routes: { 'bug-fix': 'inherit-parent' } } } }
-  let disk = null
-  let failGet = false
+test('a clean instant switch writes the pointer only and asks nothing', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const fetch = mutableDiskFetch(config)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the page opens on the file profile')
+
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'a clean switch asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the switch wrote at once')
+  assert.deepEqual(fetch.puts[0].config, { ...plain(config), activeProfile: 'cheap' }, 'the PUT carries the file content plus the new pointer only')
+  assert.deepEqual(fetch.disk(), fetch.puts[0].config, 'the disk holds the switched file')
+  assert.equal(activeProfileName(page), 'cheap', 'the switch took effect on the page')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page stays clean after the switch',
+  )
+  assert.equal(page.sessionStorage.length, 0, 'the switch stores no draft')
+
+  clickProfile(page, 'large')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'a later clean switch still asks nothing')
+  assert.equal(fetch.puts.length, 2, 'the later switch wrote at once')
+  assert.deepEqual(fetch.puts[1].config, plain(config), 'the later PUT moves the pointer back')
+  page.unmount()
+})
+
+test('a clean switch keeps the page clean until the write lands', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const fetch = mutableDiskFetch(config)
+  const held = { put: null }
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      return await new Promise(resolve => { held.put = async () => resolve(await fetch.impl(url, init)) })
+    }
+    return fetch.impl(url, init)
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.ok(held.put, 'the instant write is in flight')
+  assert.equal(activeProfileName(page), 'large', 'the page keeps the file pointer while the write is in flight')
+  assert.equal(page.sessionStorage.length, 0, 'the held write stores no draft')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page stays clean while the write is in flight',
+  )
+  assert.deepEqual(statusTexts(page), ['saving'], 'the footer reports the write in flight')
+
+  await held.put()
+  await page.settle()
+  assert.equal(activeProfileName(page), 'cheap', 'the landed write moves the pointer')
+  assert.equal(page.sessionStorage.length, 0, 'the successful write clears the stored draft')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page is clean after the write',
+  )
+  page.unmount()
+})
+
+test('a switch with unsaved edits asks once and writes only the pointer', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const fetch = mutableDiskFetch(config)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the edit marks the draft dirty',
+  )
+
+  assert.equal(effortValue(page), 'low', 'the edit marks the draft dirty before the switch')
+  page.confirmCalls.length = 0
+
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['profileSwitchConfirm'], 'the dirty switch asks the reminder once')
+  assert.equal(fetch.puts.length, 1, 'the switch still wrote the pointer at once')
+  assert.deepEqual(
+    fetch.puts[0].config,
+    { ...plain(config), activeProfile: 'cheap' },
+    'the PUT writes the file content plus the pointer, never the draft edit',
+  )
+  assert.equal(activeProfileName(page), 'cheap', 'the pointer moved on the page')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the edit stays unsaved after the switch',
+  )
+  const stored = JSON.parse(page.sessionStorage.getItem(page.sessionStorage.key(0))).config
+  assert.equal(stored.profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the stored draft keeps the edit')
+  assert.equal(stored.activeProfile, 'cheap', 'the stored draft keeps the switched pointer')
+
+  clickProfile(page, 'large')
+  await page.settle()
+  assert.equal(effortValue(page), 'low', 'the form shows the held edit again on the edited profile')
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['profileSwitchConfirm', 'profileSwitchConfirm'], 'the later dirty switch asked again and the save asked nothing')
+  assert.equal(fetch.puts.length, 3, 'the two switch writes and the follow-up save leave the page')
+  assert.equal(fetch.puts[2].config.profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the save lands the held edit')
+  assert.equal(fetch.puts[2].config.activeProfile, 'large', 'the save keeps the switched pointer')
+  assert.equal(page.sessionStorage.length, 0, 'the save clears the stored draft')
+  page.unmount()
+})
+
+test('a failed instant write reverts the pointer and reports the error', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const inner = mutableDiskFetch(config)
+  let failPut = false
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT' && failPut) {
+      return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    }
+    return inner.impl(url, init)
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false })
+  await page.settle()
+
+  failPut = true
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the failed switch asks nothing on a clean page')
+  assert.equal(inner.puts.length, 0, 'the rejected write leaves no PUT')
+  assert.equal(activeProfileName(page), 'large', 'the revert restores the on-disk pointer')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the revert leaves the page clean',
+  )
+  assert.deepEqual(statusTexts(page), ['saveFailed server unavailable'], 'the footer reports the failed write')
+  assert.equal(page.sessionStorage.length, 0, 'the revert stores no draft')
+  assert.deepEqual(inner.disk(), plain(config), 'the disk keeps the old pointer')
+
+  failPut = false
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(inner.puts.length, 1, 'the retried switch writes again')
+  assert.equal(activeProfileName(page), 'cheap', 'the retry moves the pointer')
+  page.unmount()
+})
+
+test('a failed switch on a dangling pointer reverts the raw pointer and stays clean', async () => {
+  const config = { version: 2, activeProfile: 'ghost', profiles: { A: { routes: {} }, B: { routes: {} } } }
+  const inner = mutableDiskFetch(config)
+  let failPut = false
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT' && failPut) {
+      return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    }
+    return inner.impl(url, init)
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false })
+  await page.settle()
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-profileActive')).length,
+    0,
+    'the dangling pointer activates no profile button',
+  )
+  assert.equal(page.sessionStorage.length, 0, 'the clean page stores no draft')
+
+  failPut = true
+  clickProfile(page, 'A')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the failed switch asks nothing')
+  assert.equal(inner.puts.length, 0, 'the rejected write leaves no PUT')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the revert leaves the page clean, so the draft pointer is ghost again',
+  )
+  assert.equal(page.sessionStorage.length, 0, 'the revert removes the stored draft')
+  assert.deepEqual(statusTexts(page), ['saveFailed server unavailable'], 'the footer reports the failed write')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-profileActive')).length,
+    0,
+    'no profile button activates after the revert',
+  )
+  assert.deepEqual(inner.disk(), plain(config), 'the disk keeps the dangling pointer')
+
+  failPut = false
+  clickProfile(page, 'A')
+  await page.settle()
+  assert.equal(inner.puts.length, 1, 'the retried switch writes')
+  assert.equal(activeProfileName(page), 'A', 'the retry lands the pointer')
+  page.unmount()
+})
+
+test('a failed instant write after a mid-write refresh leaves the page clean', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const inner = mutableDiskFetch(config)
+  let releasePut = null
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      await new Promise(resolve => { releasePut = () => resolve() })
+      return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    }
+    return inner.impl(url, init)
+  }
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the page keeps the file pointer while the write is in flight')
+
+  const external = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'q', model: 'm2', reasoning_effort: 'high' } } } },
+  }
+  inner.setDisk(external)
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+
+  releasePut()
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the failed switch reverts the pointer')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the revert leaves the page clean',
+  )
+  assert.deepEqual(page.confirmCalls, [], 'the failed switch asks nothing')
+  assert.equal(page.sessionStorage.length, 0, 'the revert clears the stored draft')
+  assert.deepEqual(inner.disk(), plain(external), 'the failed write keeps the external file')
+  assert.deepEqual(statusTexts(page), ['saveFailed server unavailable'], 'the footer reports the failed write')
+  page.unmount()
+})
+
+test('a write that completes after the page moved to another file leaves the new page alone', async () => {
+  const projectA = '/w/p1'
+  const projectB = '/w/p2'
+  const fileA = `${projectA}/.dsh/pstack-models.json`
+  const fileB = `${projectB}/.dsh/pstack-models.json`
+  const configA = {
+    version: 2,
+    activeProfile: 'A',
+    profiles: { A: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, B: { routes: {} } },
+  }
+  const configB = {
+    version: 2,
+    activeProfile: 'C',
+    profiles: { C: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, D: { routes: {} } },
+  }
+  const disks = { [projectA]: plain(configA), [projectB]: plain(configB) }
   const puts = []
+  let registry = [{ path: projectA, title: 'p1' }, { path: projectB, title: 'p2' }]
+  let releasePut = null
+  const doc = (project, file) => ({
+    scope: 'project', path: file, exists: true, config: disks[project], sourceVersion: 2, error: null,
+    envOverride: null, effective: { scope: 'project', path: file }, shadowedBy: null, openProject: project,
+    projects: registry, selectionEnabled: true, routes: [CATALOG_ROUTE],
+  })
   const impl = async (url, init = {}) => {
     if ((init.method ?? 'GET') === 'PUT') {
       const body = JSON.parse(init.body)
       puts.push(body)
-      disk = body.config
-      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: disk }) }
+      if (puts.length === 1) await new Promise(resolve => { releasePut = () => resolve() })
+      disks[body.project] = body.config
+      return { ok: true, status: 200, json: async () => ({ path: body.project === projectB ? fileB : fileA, config: body.config }) }
     }
-    if (failGet) return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    const params = new URL(url, 'http://x').searchParams
+    if (params.get('scope') === 'project' && params.get('project') === projectB) {
+      return { ok: true, status: 200, json: async () => doc(projectB, fileB) }
+    }
+    if (params.get('scope') === 'project') {
+      return { ok: true, status: 200, json: async () => doc(projectA, fileA) }
+    }
     return {
       ok: true,
       status: 200,
-      json: async () => ({
-        scope: 'user',
-        path: '/home/.dsh/pstack-models.json',
-        exists: disk !== null,
-        config: disk,
-        sourceVersion: disk !== null ? 2 : null,
-        error: null,
-        envOverride: null,
-        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
-        shadowedBy: null,
-        projects: [],
-        selectionEnabled: true,
-        routes: [CATALOG_ROUTE],
-      }),
+      json: async () => ({ ...doc(projectA, fileA), scope: 'user', path: '/home/.dsh/pstack-models.json', exists: false, config: null, sourceVersion: null }),
     }
   }
-  const page = mountModelsPage({ fetch: impl, confirm: () => true })
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, useSessions: () => session })
   await page.settle()
-  findElements(page.tree(), node => node.type === 'button' && node.children.join('') === 'newProfile')[0].props.onClick()
-  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the page opens on the projectA file')
+  assert.equal(activeProfileName(page), 'A', 'the page opens on the file pointer')
 
-  disk = external
-  failGet = true
+  clickProfile(page, 'B')
+  await page.settle()
+  assert.equal(puts.length, 1, 'the instant switch PUT is in flight')
+  assert.equal(puts[0].scope, 'project', 'the switch PUT stays in project scope')
+  assert.equal(puts[0].project, projectA, 'the switch PUT targets projectA')
+  assert.equal(activeProfileName(page), 'A', 'the page keeps the file pointer while the write is in flight')
+
+  registry = [{ path: projectB, title: 'p2' }]
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(projectSelect(page).props.value, projectB, 'the reconcile moved the picker to projectB')
+  assert.equal(pagePath(page), fileB, 'the refresh loaded the projectB file')
+
+  releasePut()
+  await page.settle()
+  assert.equal(pagePath(page), fileB, 'the late write keeps the page on the projectB file')
+  assert.equal(projectSelect(page).props.value, projectB, 'the picker stays on projectB')
+  assert.equal(activeProfileName(page), 'C', 'the page shows the projectB draft')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the moved page stays clean',
+  )
+  assert.deepEqual(puts[0].config, { ...plain(configA), activeProfile: 'B' }, 'the held PUT wrote the projectA pointer only')
+  assert.deepEqual(Object.keys(disks[projectA].profiles), ['A', 'B'], 'the projectA disk keeps its own profiles')
+
+  editEffort(page, 'low')
+  await page.settle()
   saveButton(page).props.onClick()
   await page.settle()
-  assert.deepEqual(page.confirmCalls, [], 'the failed check asks nothing')
-  assert.equal(puts.length, 0, 'the save sends no PUT')
-  assert.deepEqual(disk, external, 'the externally created file is unchanged')
-  assert.deepEqual(statusTexts(page), ['saveFailed saveCheckFailed'], 'the abort reports a visible error')
+  assert.equal(puts.length, 2, 'the follow-up save writes once')
+  assert.equal(puts[1].scope, 'project', 'the save stays in project scope')
+  assert.equal(puts[1].project, projectB, 'the save targets projectB')
+  assert.deepEqual(
+    puts[1].config.profiles,
+    { C: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'low' } } }, D: { routes: {} } },
+    'the save writes the projectB profiles plus the edit',
+  )
+  assert.deepEqual(Object.keys(disks[projectB].profiles), ['C', 'D'], 'the projectA profiles never land in the projectB file')
+  page.unmount()
+})
+
+test('a write that lands while another file loads does not retire that load', async () => {
+  const projectA = '/w/p1'
+  const projectB = '/w/p2'
+  const fileA = `${projectA}/.dsh/pstack-models.json`
+  const fileB = `${projectB}/.dsh/pstack-models.json`
+  const configA = {
+    version: 2,
+    activeProfile: 'A',
+    profiles: { A: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, B: { routes: {} } },
+  }
+  const configB = {
+    version: 2,
+    activeProfile: 'C',
+    profiles: { C: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, D: { routes: {} } },
+  }
+  const disks = { [projectA]: plain(configA), [projectB]: plain(configB) }
+  const puts = []
+  let registry = [{ path: projectA, title: 'p1' }, { path: projectB, title: 'p2' }]
+  let releasePut = null
+  let releaseGet = null
+  let holdGetB = false
+  const doc = (project, file) => ({
+    scope: 'project', path: file, exists: true, config: disks[project], sourceVersion: 2, error: null,
+    envOverride: null, effective: { scope: 'project', path: file }, shadowedBy: null, openProject: project,
+    projects: registry, selectionEnabled: true, routes: [CATALOG_ROUTE],
+  })
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      puts.push(body)
+      if (puts.length === 1) await new Promise(resolve => { releasePut = () => resolve() })
+      disks[body.project] = body.config
+      return { ok: true, status: 200, json: async () => ({ path: body.project === projectB ? fileB : fileA, config: body.config }) }
+    }
+    const params = new URL(url, 'http://x').searchParams
+    if (params.get('scope') === 'project' && params.get('project') === projectB) {
+      const response = { ok: true, status: 200, json: async () => doc(projectB, fileB) }
+      if (!holdGetB) return response
+      return await new Promise(resolve => { releaseGet = () => resolve(response) })
+    }
+    if (params.get('scope') === 'project') {
+      return { ok: true, status: 200, json: async () => doc(projectA, fileA) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ...doc(projectA, fileA), scope: 'user', path: '/home/.dsh/pstack-models.json', exists: false, config: null, sourceVersion: null }),
+    }
+  }
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the page opens on the projectA file')
+  assert.equal(activeProfileName(page), 'A', 'the page opens on the file pointer')
+
+  clickProfile(page, 'B')
+  await page.settle()
+  assert.equal(puts.length, 1, 'the instant switch PUT is in flight')
+  assert.equal(puts[0].project, projectA, 'the switch PUT targets projectA')
+  assert.equal(activeProfileName(page), 'A', 'the page keeps the file pointer while the write is in flight')
+
+  registry = [{ path: projectB, title: 'p2' }]
+  session = { id: 'session-b' }
+  holdGetB = true
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.ok(releaseGet, 'the projectB load is held in flight')
+  assert.equal(projectSelect(page).props.value, projectB, 'the reconcile moved the picker to projectB')
+  assert.equal(pagePath(page), fileA, 'the page still shows the projectA file while the load runs')
+
+  releasePut()
+  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the write landed before the projectB load did')
+  assert.deepEqual(puts[0].config, { ...plain(configA), activeProfile: 'B' }, 'the held PUT wrote the projectA pointer only')
+
+  releaseGet()
+  await page.settle()
+  assert.equal(pagePath(page), fileB, 'the projectB load still switches the page')
+  assert.equal(projectSelect(page).props.value, projectB, 'the picker stays on projectB')
+  assert.equal(activeProfileName(page), 'C', 'the page shows the projectB draft')
+  assert.deepEqual(profileNames(page), ['C', 'D'], 'the page shows the projectB profiles')
+  assert.deepEqual(Object.keys(disks[projectA].profiles), ['A', 'B'], 'the projectA disk keeps its own profiles')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the loaded page is clean',
+  )
+
+  editEffort(page, 'low')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(puts.length, 2, 'the follow-up save writes once')
+  assert.equal(puts[1].scope, 'project', 'the save stays in project scope')
+  assert.equal(puts[1].project, projectB, 'the save targets projectB')
+  assert.deepEqual(
+    puts[1].config.profiles,
+    { C: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'low' } } }, D: { routes: {} } },
+    'the save writes the projectB profiles plus the edit',
+  )
+  assert.deepEqual(Object.keys(disks[projectB].profiles), ['C', 'D'], 'the projectA profiles never land in the projectB file')
+  page.unmount()
+})
+
+test('a retried save after a failed write and a mid-write refresh overwrites silently', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
+  }
+  const inner = mutableDiskFetch(config)
+  let releasePut = null
+  let passThrough = false
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      if (!passThrough) {
+        await new Promise(resolve => { releasePut = () => resolve() })
+        return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+      }
+    }
+    return inner.impl(url, init)
+  }
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  const external = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'q', model: 'm2', reasoning_effort: 'high' } } } },
+  }
+  inner.setDisk(external)
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+
+  releasePut()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveFailed server unavailable'], 'the footer reports the failed write')
+  assert.deepEqual(inner.disk(), plain(external), 'the failed write keeps the external file')
+  assert.deepEqual(page.confirmCalls, [], 'the first save asks nothing')
+
+  passThrough = true
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the retried save overwrites the external change without asking')
+  assert.equal(inner.puts.length, 1, 'the retry writes the draft without a check request')
+  assert.equal(inner.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the retry overwrites the external edit')
+  assert.equal(page.sessionStorage.length, 0, 'the retry clears the stored draft')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the retry reports success')
+  page.unmount()
+})
+
+test('a switch over an externally changed file asks nothing and writes the pointer', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const external = { version: 2, activeProfile: 'cheap', profiles: { large: { routes: {} }, cheap: { routes: { 'bug-fix': 'inherit-parent' } } } }
+  const fetch = mutableDiskFetch(config)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+
+  fetch.setDisk(external)
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the externally changed file asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the switch writes at once without a check request')
+  assert.deepEqual(
+    fetch.puts[0].config,
+    { ...plain(config), activeProfile: 'cheap' },
+    'the write sends base plus the pointer, not the external content',
+  )
+  assert.deepEqual(fetch.disk(), fetch.puts[0].config, 'the write replaces the external file')
+  assert.equal(fetch.disk().profiles.cheap.routes['bug-fix'], undefined, 'the external content is gone')
+  assert.equal(activeProfileName(page), 'cheap', 'the switch moves the pointer')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the switch leaves the page clean',
+  )
+  assert.equal(page.sessionStorage.length, 0, 'the switch stores no draft')
+  page.unmount()
+})
+
+test('a switch to a draft-only profile moves the pointer without a write', async () => {
+  const config = { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } }
+  const fetch = mutableDiskFetch(config)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  newProfileInput(page).props.onChange({ target: { value: 'local' } })
+  await page.settle()
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.deepEqual(profileNames(page), ['large', 'cheap', 'local'], 'the new profile exists in the draft')
+
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'a switch to a file profile writes at once')
+  assert.deepEqual(
+    fetch.puts[0].config,
+    { ...plain(config), activeProfile: 'cheap' },
+    'the write carries no draft-only profile',
+  )
+  assert.equal(activeProfileName(page), 'cheap', 'the pointer moved to the file profile')
+
+  clickProfile(page, 'local')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'local', 'the draft-only profile takes the pointer')
+  assert.equal(fetch.puts.length, 1, 'the pointer never writes a profile the file lacks')
+  assert.deepEqual(fetch.disk(), fetch.puts[0].config, 'the file keeps the written pointer')
   assert.ok(
     findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
-    'the draft stays after the aborted save',
+    'the draft-only profile keeps the page dirty',
+  )
+  const stored = JSON.parse(page.sessionStorage.getItem(page.sessionStorage.key(0))).config
+  assert.equal(stored.activeProfile, 'local', 'the stored draft keeps the draft-only pointer')
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.puts.length, 2, 'the save writes the pending pointer')
+  assert.equal(fetch.puts[1].config.activeProfile, 'local', 'the save lands the draft-only pointer')
+  assert.ok(Object.hasOwn(fetch.puts[1].config.profiles, 'local'), 'the save carries the local profile')
+  assert.equal(page.sessionStorage.length, 0, 'the save clears the stored draft')
+  page.unmount()
+})
+
+test('an instant switch on a file the server rejects moves the pointer without a write and stays repairable', async () => {
+  const stale = { provider: 'old-vendor', model: 'gone-model', reasoning_effort: 'high' }
+  const fetch = serverFileFetch({
+    disk: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, broken: { routes: { 'bug-fix': stale } } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the page opens on the file pointer')
+
+  clickProfile(page, 'broken')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'broken', 'the pointer moves to the broken profile')
+  assert.equal(fetch.puts.length, 0, 'a config the server would reject never sends the instant PUT')
+  assert.deepEqual(page.confirmCalls, [], 'the pointer-only switch asks nothing')
+  assert.deepEqual(statusTexts(page), [], 'the local switch reports no save error')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    1,
+    'the unwritten pointer marks the page dirty',
+  )
+  assert.equal(page.sessionStorage.length, 1, 'the unwritten pointer stores its draft')
+
+  choose(providerSelect(page, 'bug-fix'), 'p')
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: modelColumn'), 'm')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'the repair save is the only write')
+  assert.deepEqual(fetch.disk(), {
+    version: 2,
+    activeProfile: 'broken',
+    profiles: {
+      large: { routes: {} },
+      broken: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }, 'the repaired draft reaches the file and lands the held pointer')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the repair save reports success')
+  page.unmount()
+})
+
+test('a skipped instant switch leaves the pointer pending and repairable', async () => {
+  const stale = { provider: 'old-vendor', model: 'gone-model', reasoning_effort: 'high' }
+  const fetch = serverFileFetch({
+    disk: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, broken: { routes: { 'bug-fix': stale } } } },
+  })
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  clickProfile(page, 'broken')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'broken', 'the pointer moves to the broken profile')
+  assert.equal(fetch.puts.length, 0, 'the server-rejected candidate never sends the instant PUT')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the unwritten pointer marks the page dirty',
+  )
+  assert.equal(page.sessionStorage.length, 1, 'the unwritten pointer stores its draft')
+
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(activeProfileName(page), 'broken', 'the refresh keeps the held pointer')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the refresh keeps the pointer pending',
+  )
+  assert.equal(page.sessionStorage.length, 1, 'the refresh keeps the stored draft')
+
+  choose(providerSelect(page, 'bug-fix'), 'p')
+  await page.settle()
+  choose(selectByLabel(page.tree(), 'bug-fix: modelColumn'), 'm')
+  await page.settle()
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'the repair save is the only write')
+  assert.deepEqual(fetch.disk(), {
+    version: 2,
+    activeProfile: 'broken',
+    profiles: {
+      large: { routes: {} },
+      broken: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }, 'the repair save lands the pointer and the content')
+  assert.equal(page.sessionStorage.length, 0, 'the repair clears the stored draft')
+  page.unmount()
+})
+
+test('a valid file still instant-writes the pointer through the server check', async () => {
+  const fetch = serverFileFetch({
+    disk: {
+      version: 2,
+      activeProfile: 'large',
+      profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+    },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'a valid clean switch asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the valid switch writes at once')
+  assert.deepEqual(fetch.puts[0].config, {
+    version: 2,
+    activeProfile: 'cheap',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }, 'the PUT carries the file content plus the new pointer')
+  assert.equal(fetch.disk().activeProfile, 'cheap', 'the server accepted the write')
+  assert.equal(activeProfileName(page), 'cheap', 'the switch took effect on the page')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page stays clean after the switch',
   )
   page.unmount()
+})
+
+test('a clean switch adopts the normalized response and stays clean', async () => {
+  const fetch = serverFileFetch({
+    disk: {
+      version: 2,
+      activeProfile: 'large',
+      profiles: {
+        large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high', note: 'from another tool' } } },
+        cheap: { routes: {} },
+      },
+    },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'high', 'the file loads with the extra route field')
+
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'the clean switch writes at once')
+  assert.equal(activeProfileName(page), 'cheap', 'the pointer moved')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the normalized response does not flip the page dirty',
+  )
+  assert.equal(page.sessionStorage.length, 0, 'the adopted page stores no draft')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].note, undefined, 'the write normalized the file')
+
+  clickProfile(page, 'large')
+  await page.settle()
+  assert.equal(fetch.puts.length, 2, 'the next switch still writes')
+  assert.equal(activeProfileName(page), 'large', 'the pointer moved back')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.value, 'high', 'the adopted draft keeps the route value')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page stays clean across switches',
+  )
+  page.unmount()
+})
+
+test('a version-1 file becomes version 2 through a pointer switch', async () => {
+  // A real version-1 file, { version: 1, routes: {...} }, parses into one `default` profile.
+  const config = {
+    version: 2,
+    activeProfile: 'default',
+    profiles: { default: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
+  }
+  const fetch = userFileFetch({ config, sourceVersion: 1 })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => node.children.join('') === 'version1Hint')[0],
+    'the loaded file reports the version-1 migration',
+  )
+
+  newProfileInput(page).props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(activeProfileName(page), 'cheap', 'the drafted profile takes the pointer')
+
+  clickProfile(page, 'default')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['profileSwitchConfirm'], 'the pending draft asks the switch reminder once')
+  assert.equal(fetch.puts.length, 1, 'the switch back to the disk profile writes at once')
+  assert.deepEqual(fetch.puts[0].config, plain(config), 'the PUT grows the version-1 file into its normalized version-2 config')
+  assert.equal(fetch.puts[0].config.version, 2, 'the written config is version 2')
+  assert.equal(activeProfileName(page), 'default', 'the pointer lands back on the disk profile')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    1,
+    'the drafted profile stays pending in the draft',
+  )
+  assert.equal(page.sessionStorage.length, 1, 'the pending profile keeps its stored mirror')
+  assert.equal(
+    findElements(page.tree(), node => node.children.join('') === 'version1Hint').length,
+    0,
+    'the version-1 hint is gone after the write',
+  )
+  page.unmount()
+})
+
+test('a delete that returns the content to the file lands the pointer back on the disk profile', async () => {
+  const config = { version: 2, activeProfile: 'large', profiles: { large: { routes: {} } } }
+  const fetch = mutableDiskFetch(config)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(activeProfileName(page), 'profile', 'the draft-only profile takes the pointer')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the draft-only profile marks the page dirty',
+  )
+
+  buttonByText(page.tree(), 'deleteProfile').props.onClick()
+  await page.settle()
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-noActive')).length,
+    0,
+    'the page keeps a disk profile active after the round trip',
+  )
+  assert.equal(activeProfileName(page), 'large', 'the pointer lands back on the disk profile')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the page is clean again',
+  )
+  assert.equal(fetch.puts.length, 0, 'the round trip writes nothing')
+  assert.deepEqual(fetch.disk(), plain(config), 'the file stays untouched')
+  assert.equal(page.sessionStorage.length, 0, 'the round trip stores no draft')
+  page.unmount()
+})
+
+test('saving an unchanged file asks nothing', async () => {
+  const fetch = mutableDiskFetch(USER_CONFIG)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'a file that still matches the page asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the save went through silently')
+  assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the save wrote the draft')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the save reports success')
+  page.unmount()
+
+  const migration = userFileFetch({ sourceVersion: 1 })
+  const old = mountModelsPage({ fetch: migration.impl, confirm: () => false })
+  await old.settle()
+  assert.equal(saveButton(old).props.disabled, false, 'the version-1 migration enables the save')
+  saveButton(old).props.onClick()
+  await old.settle()
+  assert.deepEqual(old.confirmCalls, [], 'the migration save of an unchanged file asks nothing')
+  assert.equal(migration.puts.length, 1, 'the migration save went through silently')
+  old.unmount()
 })
 
 test('a get started before a save does not overwrite the saved state', async () => {
@@ -1981,6 +2960,797 @@ test('a get started before a save does not overwrite the saved state', async () 
   assert.equal(effortValue(page), 'low', 'the stale get response does not overwrite the saved state')
   assert.equal(fetch.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the disk keeps the saved value')
   assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.disabled, false, 'the page does not stay at loading')
+  page.unmount()
+})
+
+function swarmEffort(page) {
+  return selectByLabel(page.tree(), 'swarm workers: effortColumn').props.value
+}
+
+function unsavedMarker(page) {
+  return findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length
+}
+
+function saveControl(page) {
+  return findElements(page.tree(), node => node.type === 'button' && ['save', 'saving'].includes(node.children.join('')))[0]
+}
+
+const SWITCH_RACE_CONFIG = {
+  version: 2,
+  activeProfile: 'large',
+  profiles: {
+    large: {
+      routes: {
+        'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' },
+        'swarm workers': { provider: 'p', model: 'm', reasoning_effort: 'high' },
+      },
+    },
+    cheap: { routes: {} },
+    other: { routes: {} },
+  },
+}
+
+/** A one-shot PUT gate: the first PUT holds until release, later PUTs pass. */
+function gatedPutFetch({ config }) {
+  const inner = mutableDiskFetch(config)
+  const failure = { next: false }
+  const puts = []
+  let inFlight = 0
+  let maxInFlight = 0
+  let releasePut = null
+  const gate = new Promise(resolve => { releasePut = resolve })
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      puts.push(JSON.parse(init.body))
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await gate
+      try {
+        if (failure.next) {
+          failure.next = false
+          return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+        }
+        return await inner.impl(url, init)
+      } finally {
+        inFlight -= 1
+      }
+    }
+    return inner.impl(url, init)
+  }
+  return { inner, puts, impl, releasePut, maxInFlight: () => maxInFlight, failNextPut: () => { failure.next = true } }
+}
+
+test('R1: an in-flight switch PUT survives an unmount and a later save wins', async () => {
+  const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+  const storage = createSessionStorage()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'the switch PUT is in flight')
+  assert.equal(fetch.inner.puts.length, 0, 'the held switch has not reached the disk yet')
+  page.unmount()
+
+  const second = page.remount()
+  await second.settle()
+  assert.equal(effortValue(second), 'low', 'the remount attaches to the live session draft')
+  assert.equal(restoreNotice(second), undefined, 'the remount restores no shadow draft from storage')
+  choose(selectByLabel(second.tree(), 'swarm workers: effortColumn'), 'low')
+  await second.settle()
+
+  saveControl(second).props.onClick()
+  await second.settle()
+  assert.equal(fetch.inner.puts.length, 0, 'the in-flight switch owns the session, so the save request is ignored')
+  fetch.releasePut()
+  await second.settle()
+  assert.equal(fetch.inner.puts.length, 1, 'the switch write landed')
+  saveControl(second).props.onClick()
+  await second.settle()
+  assert.equal(fetch.inner.puts.length, 2, 'the save writes after the switch lands')
+  assert.deepEqual(fetch.inner.disk(), {
+    ...plain(SWITCH_RACE_CONFIG),
+    activeProfile: 'cheap',
+    profiles: {
+      ...plain(SWITCH_RACE_CONFIG.profiles),
+      large: {
+        routes: {
+          'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'low' },
+          'swarm workers': { provider: 'p', model: 'm', reasoning_effort: 'low' },
+        },
+      },
+    },
+  }, 'the disk holds the newer save, not the stale switch payload')
+  assert.equal(unsavedMarker(second), 0, 'the remounted page is clean after its save')
+  assert.equal(storage.length, 0, 'the save clears the stored draft')
+  second.unmount()
+
+  const third = mountModelsPage({ fetch: fetch.inner.impl, confirm: () => true, sessionStorage: storage })
+  await third.settle()
+  assert.equal(activeProfileName(third), 'cheap', 'a fresh mount shows the saved pointer')
+  assert.equal(restoreNotice(third), undefined, 'no draft is offered back')
+  third.unmount()
+})
+
+test('R2: a late switch success leaves the remounted page clean and consistent', async () => {
+  const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+  const storage = createSessionStorage()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the page keeps the file pointer while the write is in flight')
+  assert.equal(storage.length, 0, 'the in-flight switch stores no pending draft')
+  page.unmount()
+
+  const second = page.remount()
+  await second.settle()
+  assert.equal(activeProfileName(second), 'large', 'the remount attaches to the live session')
+  assert.equal(storage.length, 0, 'the remount finds no stored draft')
+  assert.equal(unsavedMarker(second), 0, 'the remounted page is clean')
+
+  fetch.releasePut()
+  await second.settle()
+  assert.equal(activeProfileName(second), 'cheap', 'the late success moves the pointer')
+  assert.equal(unsavedMarker(second), 0, 'the late success leaves the page clean')
+  assert.equal(storage.length, 0, 'the late success writes no stored draft: the storage state matches the page')
+  assert.deepEqual(statusTexts(second), ['saveSuccess'], 'the late success reports the write')
+  second.unmount()
+})
+
+test('R3: a session change during a switch write still loads the new session catalog', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }
+  const narrow = [{ provider: 'q', providerName: 'Q', model: 'qm', efforts: ['high'] }]
+  const inner = mutableDiskFetch(config)
+  let releasePut = null
+  const gate = new Promise(resolve => { releasePut = resolve })
+  let session = { id: 'session-a' }
+  const held = { get: null }
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const response = await inner.impl(url, init)
+      await gate
+      return response
+    }
+    const response = await inner.impl(url, init)
+    if ((init.method ?? 'GET') === 'GET' && String(url).includes('session=session-b')) {
+      const body = await response.json()
+      return await new Promise(resolve => {
+        held.get = { release: () => resolve({ ok: response.ok, status: response.status, json: async () => ({ ...body, routes: narrow }) }) }
+      })
+    }
+    return response
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(inner.puts.length, 1, 'the switch PUT is in flight')
+
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.ok(held.get, 'the new session load is in flight')
+
+  releasePut()
+  await page.settle()
+  assert.equal(activeProfileName(page), 'cheap', 'the switch write landed')
+  held.get.release()
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-tagError')
+      && node.children.join('') === 'invalidRoute')[0],
+    'the new session catalog loads: the route it does not offer shows its issue',
+  )
+  assert.equal(saveButton(page).props.disabled, true, 'the new catalog gates the save')
+  assert.equal(selectByLabel(page.tree(), 'bug-fix: effortColumn').props.disabled, false, 'the page does not stay at loading')
+  page.unmount()
+})
+
+test('R4: a late failed switch writes no stale draft back after a newer save', async () => {
+  const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+  const storage = createSessionStorage()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, sessionStorage: storage })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  page.unmount()
+
+  const second = page.remount()
+  await second.settle()
+  assert.equal(effortValue(second), 'low', 'the remount attaches to the live session draft')
+  saveControl(second).props.onClick()
+  await second.settle()
+  assert.equal(fetch.inner.puts.length, 0, 'the in-flight switch owns the session, so the save request is ignored')
+
+  fetch.failNextPut()
+  fetch.releasePut()
+  await second.settle()
+  assert.equal(fetch.inner.puts.length, 0, 'the failed switch writes nothing')
+  assert.equal(activeProfileName(second), 'large', 'the failed switch leaves the pointer untouched')
+  assert.equal(storage.length, 1, 'the live draft keeps its stored mirror')
+
+  saveControl(second).props.onClick()
+  await second.settle()
+  assert.equal(fetch.inner.puts.length, 1, 'the save writes the draft')
+  assert.equal(storage.length, 0, 'the save clears the stored draft')
+  assert.equal(fetch.inner.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the disk holds the newer save')
+  second.unmount()
+
+  const third = mountModelsPage({ fetch: fetch.inner.impl, confirm: () => false, sessionStorage: storage })
+  await third.settle()
+  assert.equal(effortValue(third), 'low', 'a fresh mount loads the disk state')
+  assert.equal(restoreNotice(third), undefined, 'no stale draft resurrects')
+  assert.equal(storage.length, 0, 'the storage stays empty after the late failure')
+  third.unmount()
+})
+
+test('a second write request while one is in flight is ignored, not queued', async () => {
+  const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  clickProfile(page, 'other')
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'only the first submitted write dispatches while it is in flight')
+  assert.equal(fetch.maxInFlight(), 1, 'at most one PUT is in flight for the path')
+  assert.deepEqual(fetch.puts.map(put => put.config.activeProfile), ['cheap'], 'the ignored request never reaches the wire')
+  assert.deepEqual(statusTexts(page), ['saving'], 'the in-flight write still owns the status')
+  assert.equal(activeProfileName(page), 'large', 'the page keeps the file pointer')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'fieldset')[0].props.disabled,
+    true,
+    'the editors stay disabled while the write runs',
+  )
+
+  fetch.releasePut()
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'no queued write follows the landing')
+  assert.equal(fetch.maxInFlight(), 1, 'the writes never overlap')
+  assert.equal(activeProfileName(page), 'cheap', 'the landed write owns the pointer')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the landed write reports its own success')
+  assert.equal(unsavedMarker(page), 0, 'the page is clean after the write')
+  assert.deepEqual(fetch.inner.disk(), { ...plain(SWITCH_RACE_CONFIG), activeProfile: 'cheap' }, 'the disk holds the write')
+
+  clickProfile(page, 'other')
+  await page.settle()
+  assert.equal(fetch.puts.length, 2, 'the same request works once the write landed')
+  assert.deepEqual(fetch.puts.map(put => put.config.activeProfile), ['cheap', 'other'], 'each write owns its own payload')
+  assert.deepEqual(fetch.inner.disk(), { ...plain(SWITCH_RACE_CONFIG), activeProfile: 'other' }, 'the disk holds the last user write')
+  assert.equal(activeProfileName(page), 'other', 'the page shows the last write')
+  assert.equal(unsavedMarker(page), 0, 'the page is clean after both writes')
+  page.unmount()
+})
+
+test('an ignored write leaves no stale state after a session change', async () => {
+  const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  clickProfile(page, 'other')
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'the second request is ignored, not queued')
+
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  fetch.releasePut()
+  await page.settle()
+  assert.equal(fetch.puts.length, 1, 'only the first write landed')
+  assert.equal(activeProfileName(page), 'cheap', 'the page shows the landed write')
+  assert.equal(page.sessionStorage.length, 0, 'the ignored request leaves no stored draft')
+  assert.equal(
+    findElements(page.tree(), node => node.type === 'fieldset')[0].props.disabled,
+    false,
+    'the page is not stuck at saving',
+  )
+
+  clickProfile(page, 'other')
+  await page.settle()
+  assert.equal(fetch.puts.length, 2, 'the switch the user repeated writes after the landing')
+  assert.equal(activeProfileName(page), 'other', 'the repeated switch moves the pointer')
+  assert.equal(fetch.puts[1].session, 'session-b', 'the new write answers to the new session context')
+  assert.equal(fetch.inner.disk().activeProfile, 'other', 'the disk holds the last user write')
+  page.unmount()
+})
+
+test('a late reload response cannot overwrite the newer session catalog', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'A',
+    profiles: { A: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
+  }
+  const catalogB = [{ provider: 'q', providerName: 'Q', model: 'n', modelName: 'N', efforts: ['high'], defaultEffort: 'high' }]
+  let disk = plain(config)
+  let session = { id: 'session-a' }
+  let holdGet = false
+  let releaseHeld = null
+  const puts = []
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      puts.push(body)
+      disk = body.config
+      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: plain(disk) }) }
+    }
+    const routes = String(url).includes('session=session-b') ? catalogB : [CATALOG_ROUTE]
+    const response = {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: '/home/.dsh/pstack-models.json',
+        exists: true,
+        config: plain(disk),
+        sourceVersion: 2,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+        shadowedBy: null,
+        projects: [],
+        selectionEnabled: true,
+        routes,
+      }),
+    }
+    if (holdGet) {
+      holdGet = false
+      return await new Promise(resolve => { releaseHeld = () => resolve(response) })
+    }
+    return response
+  }
+  const invalidTags = page => findElements(page.tree(), node =>
+    String(node.props.className ?? '').includes('pstack-models-tagError') && node.children.join('') === 'invalidRoute').length
+  const page = mountModelsPage({ fetch: impl, confirm: () => true, useSessions: () => session })
+  await page.settle()
+  assert.equal(invalidTags(page), 0, 'the route is valid under the session-a catalog')
+
+  holdGet = true
+  reloadButton(page).props.onClick()
+  await page.settle()
+  assert.ok(releaseHeld, 'the manual reload response is held in flight')
+
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(invalidTags(page), 1, 'the new session catalog loads and marks the route invalid')
+
+  releaseHeld()
+  await page.settle()
+  assert.equal(invalidTags(page), 1, 'the late session-a response changes nothing')
+  assert.equal(saveButton(page).props.disabled, true, 'the invalid route still gates the save')
+
+  choose(providerSelect(page, 'bug-fix'), 'inherit-parent')
+  await page.settle()
+  assert.equal(saveButton(page).props.disabled, false, 'the repaired draft can save')
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(puts.length, 1, 'one save left the page')
+  assert.equal(puts[0].session, 'session-b', 'the save answers to the session that owns the file now')
+  page.unmount()
+})
+
+test('a failed session load keeps saving off until the view matches the session', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } } },
+  }
+  let disk = plain(config)
+  let session = { id: 'session-a' }
+  const puts = []
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      puts.push(body)
+      disk = body.config
+      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: plain(disk) }) }
+    }
+    if (String(url).includes('session=session-b')) {
+      return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: '/home/.dsh/pstack-models.json',
+        exists: true,
+        config: plain(disk),
+        sourceVersion: 2,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+        shadowedBy: null,
+        projects: [],
+        selectionEnabled: true,
+        routes: [CATALOG_ROUTE],
+      }),
+    }
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => true, useSessions: () => session })
+  await page.settle()
+  editEffort(page, 'low')
+  await page.settle()
+
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-statusError'))[0],
+    'the failed session load leaves a visible error',
+  )
+  assert.equal(effortValue(page), 'low', 'the draft stays on screen')
+  assert.equal(saveButton(page).props.disabled, true, 'the file on screen answers to the old session, so saving is off')
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(puts.length, 0, 'no save leaves with the old session context')
+
+  session = { id: 'session-a' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'y' } })
+  await page.settle()
+  assert.equal(saveButton(page).props.disabled, false, 'the save reopens when the view is back on the owning session')
+  saveButton(page).props.onClick()
+  await page.settle()
+  assert.equal(puts.length, 1, 'the recovered save writes once')
+  assert.equal(puts[0].session, 'session-a', 'the save answers to the session that owns the file')
+  assert.equal(disk.profiles.large.routes['bug-fix'].reasoning_effort, 'low', 'the save lands the draft')
+  page.unmount()
+})
+
+test('a late settle after unmount writes no stored draft by itself', async () => {
+  const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+  const storage = createSessionStorage()
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false, sessionStorage: storage })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(storage.length, 0, 'the clean switch stores no draft')
+  page.unmount()
+
+  fetch.releasePut()
+  await page.settle()
+  assert.equal(storage.length, 0, 'the late landing writes no stored draft with no view mounted')
+
+  const next = mountModelsPage({ fetch: fetch.inner.impl, confirm: () => false, sessionStorage: storage })
+  await next.settle()
+  assert.equal(activeProfileName(next), 'cheap', 'a fresh mount loads the disk state')
+  assert.equal(restoreNotice(next), undefined, 'no draft is offered back')
+  next.unmount()
+})
+
+test('every settle order lands the last user write and keeps the page on its file', async () => {
+  for (const order of ['put-get', 'get-put', 'put-fails']) {
+    const fetch = gatedPutFetch({ config: SWITCH_RACE_CONFIG })
+    let session = { id: 'session-a' }
+    const held = { get: null }
+    const impl = async (url, init = {}) => {
+      if ((init.method ?? 'GET') === 'GET' && String(url).includes('session=session-b')) {
+        const response = await fetch.inner.impl(url, init)
+        return await new Promise(resolve => { held.get = { release: () => resolve(response) } })
+      }
+      return fetch.impl(url, init)
+    }
+    const page = mountModelsPage({ fetch: impl, confirm: () => true, useSessions: () => session })
+    await page.settle()
+    editEffort(page, 'low')
+    await page.settle()
+    clickProfile(page, 'cheap')
+    await page.settle()
+    session = { id: 'session-b' }
+    findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+    await page.settle()
+    assert.ok(held.get, `${order}: the new session load is in flight`)
+
+    if (order === 'put-get') {
+      fetch.releasePut()
+      await page.settle()
+      held.get.release()
+      await page.settle()
+    } else if (order === 'get-put') {
+      held.get.release()
+      await page.settle()
+      fetch.releasePut()
+      await page.settle()
+    } else {
+      fetch.failNextPut()
+      held.get.release()
+      await page.settle()
+      fetch.releasePut()
+      await page.settle()
+    }
+
+    saveButton(page).props.onClick()
+    await page.settle()
+    const expected = order === 'put-fails' ? 'large' : 'cheap'
+    assert.equal(fetch.inner.disk().activeProfile, expected, `${order}: the disk holds the last user-intended write`)
+    assert.equal(fetch.inner.disk().profiles.large.routes['bug-fix'].reasoning_effort, 'low', `${order}: the edit reached the file`)
+    assert.equal(unsavedMarker(page), 0, `${order}: the page is clean after the save`)
+    assert.equal(pagePath(page), '/home/.dsh/pstack-models.json', `${order}: the page keeps its file`)
+    assert.ok(
+      fetch.inner.requests.some(request => request.includes('session=session-b')),
+      `${order}: the new session catalog still loaded`,
+    )
+    page.unmount()
+  }
+})
+
+test('a remount load that predates a landed write never adopts the old snapshot', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+      cheap: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } },
+    },
+  }
+  const storage = createSessionStorage()
+  let disk = plain(config)
+  let releasePut = null
+  let releaseGet = null
+  let holdGet = false
+  let putCount = 0
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      putCount += 1
+      const body = JSON.parse(init.body)
+      if (putCount === 1) {
+        return await new Promise(resolve => {
+          releasePut = async () => {
+            disk = body.config
+            resolve({ ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: plain(disk) }) })
+          }
+        })
+      }
+      disk = body.config
+      return { ok: true, status: 200, json: async () => ({ path: '/home/.dsh/pstack-models.json', config: plain(disk) }) }
+    }
+    const snapshot = plain(disk)
+    const response = {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: '/home/.dsh/pstack-models.json',
+        exists: true,
+        config: snapshot,
+        sourceVersion: 2,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+        shadowedBy: null,
+        projects: [],
+        selectionEnabled: true,
+        routes: [CATALOG_ROUTE],
+      }),
+    }
+    if (holdGet) {
+      holdGet = false
+      return await new Promise(resolve => { releaseGet = () => resolve(response) })
+    }
+    return response
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, sessionStorage: storage })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the switch write is in flight and owns the pointer')
+  page.unmount()
+
+  holdGet = true
+  const second = page.remount()
+  await second.settle()
+  assert.ok(releaseGet, 'the remount load is in flight with the pre-write snapshot')
+
+  await releasePut()
+  await second.settle()
+  assert.equal(disk.activeProfile, 'cheap', 'the write landed on the disk')
+
+  releaseGet()
+  await second.settle()
+  assert.equal(activeProfileName(second), 'cheap', 'the page keeps the landed write, not the pre-write snapshot')
+  assert.equal(unsavedMarker(second), 0, 'the stale response cannot turn the page clean on old data')
+  assert.equal(second.sessionStorage.length, 0, 'no draft appears for the stale response')
+
+  editEffort(second, 'low')
+  await second.settle()
+  saveButton(second).props.onClick()
+  await second.settle()
+  assert.equal(putCount, 2, 'the follow-up save writes once')
+  assert.equal(disk.activeProfile, 'cheap', 'the save writes the current pointer, not the stale one')
+  assert.equal(disk.profiles.cheap.routes['bug-fix'].reasoning_effort, 'low', 'the save lands the edit on the written profile')
+  second.unmount()
+})
+
+test('a returning load that predates a landed write keeps the written pointer', async () => {
+  const fileA = '/w/p1/.dsh/pstack-models.json'
+  const fileB = '/w/p2/.dsh/pstack-models.json'
+  const configA = {
+    version: 2,
+    activeProfile: 'A',
+    profiles: { A: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, B: { routes: {} } },
+  }
+  const configB = {
+    version: 2,
+    activeProfile: 'C',
+    profiles: { C: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, D: { routes: {} } },
+  }
+  let diskA = plain(configA)
+  let session = { id: 'session-a' }
+  let releasePut = null
+  let releaseGet = null
+  let gets = 0
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT') {
+      const body = JSON.parse(init.body)
+      return await new Promise(resolve => {
+        releasePut = async () => {
+          diskA = body.config
+          resolve({ ok: true, status: 200, json: async () => ({ path: fileA, config: plain(diskA) }) })
+        }
+      })
+    }
+    gets += 1
+    const onFileB = String(url).includes('session=session-b') && !String(url).includes('session=session-b2')
+    const snapshot = onFileB ? plain(configB) : plain(diskA)
+    const response = {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scope: 'user',
+        path: onFileB ? fileB : fileA,
+        exists: true,
+        config: snapshot,
+        sourceVersion: 2,
+        error: null,
+        envOverride: null,
+        effective: { scope: 'user', path: onFileB ? fileB : fileA },
+        shadowedBy: null,
+        projects: [],
+        selectionEnabled: true,
+        routes: [CATALOG_ROUTE],
+      }),
+    }
+    if (gets === 3) return await new Promise(resolve => { releaseGet = () => resolve(response) })
+    return response
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false, useSessions: () => session })
+  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the page opens on the fileA document')
+
+  clickProfile(page, 'B')
+  await page.settle()
+  assert.equal(diskA.activeProfile, 'A', 'the switch write is held in flight')
+
+  session = { id: 'session-b' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(pagePath(page), fileB, 'the page moved to the fileB document')
+
+  session = { id: 'session-b2' }
+  findElements(page.tree(), node => node.type === 'input')[0].props.onChange({ target: { value: 'y' } })
+  await page.settle()
+  assert.ok(releaseGet, 'the returning fileA load is in flight with the pre-write snapshot')
+
+  await releasePut()
+  await page.settle()
+  assert.equal(diskA.activeProfile, 'B', 'the write landed on the disk')
+
+  releaseGet()
+  await page.settle()
+  assert.equal(pagePath(page), fileA, 'the returning load moves the page back to fileA')
+  assert.equal(activeProfileName(page), 'B', 'the page keeps the written pointer, not the pre-write snapshot')
+  assert.equal(unsavedMarker(page), 0, 'the page is clean on the written document')
+  assert.equal(diskA.activeProfile, 'B', 'the disk keeps the write')
+  page.unmount()
+})
+
+test('an existing file that cannot be parsed shows the read error notice', async () => {
+  const impl = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      scope: 'user',
+      path: '/home/.dsh/pstack-models.json',
+      exists: true,
+      config: null,
+      sourceVersion: null,
+      error: 'not valid JSON: unexpected token',
+      envOverride: null,
+      effective: { scope: 'user', path: '/home/.dsh/pstack-models.json' },
+      shadowedBy: null,
+      projects: [],
+      selectionEnabled: true,
+      routes: [CATALOG_ROUTE],
+    }),
+  })
+  const page = mountModelsPage({ fetch: impl, confirm: () => false })
+  await page.settle()
+  const notice = findElements(page.tree(), node =>
+    String(node.props.className ?? '').includes('pstack-models-noticeError'))[0]
+  assert.ok(notice, 'the unparsable file renders an error notice')
+  assert.equal(notice.children.join(''), 'readFailed not valid JSON: unexpected token')
+  assert.equal(profileNames(page).length, 0, 'no profile renders for an unreadable file')
+  page.unmount()
+})
+
+test('an adopted load clears a failed write status', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const inner = mutableDiskFetch(config)
+  let failPut = true
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT' && failPut) {
+      return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    }
+    return inner.impl(url, init)
+  }
+  const page = mountModelsPage({ fetch: impl, confirm: () => false })
+  await page.settle()
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.deepEqual(statusTexts(page), ['saveFailed server unavailable'], 'the failed switch reports its error')
+  assert.equal(activeProfileName(page), 'large', 'the failed switch keeps the file pointer')
+
+  reloadButton(page).props.onClick()
+  await page.settle()
+  assert.deepEqual(statusTexts(page), [], 'an adopted load clears the failed write status')
+  assert.equal(pagePath(page), '/home/.dsh/pstack-models.json', 'the reload keeps the page on its file')
+
+  failPut = false
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(activeProfileName(page), 'cheap', 'the retried switch moves the pointer')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the retry reports success')
+  page.unmount()
+})
+
+test('the unsaved marker and the stored draft exactly track pending changes', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const fetch = mutableDiskFetch(config)
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  assert.equal(unsavedMarker(page), 0, 'the loaded page is clean')
+  assert.equal(page.sessionStorage.length, 0, 'a clean page stores no draft')
+
+  editEffort(page, 'low')
+  await page.settle()
+  assert.equal(unsavedMarker(page), 1, 'a content edit marks the page dirty')
+  assert.equal(page.sessionStorage.length, 1, 'the pending edit stores its draft')
+
+  editEffort(page, 'high')
+  await page.settle()
+  assert.equal(unsavedMarker(page), 0, 'returning to the file content clears the marker')
+  assert.equal(page.sessionStorage.length, 0, 'the clean page stores no draft')
+
+  newProfileInput(page).props.onChange({ target: { value: 'local' } })
+  await page.settle()
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(unsavedMarker(page), 1, 'an unwritten pointer marks the page dirty')
+  assert.equal(page.sessionStorage.length, 1, 'the pending pointer stores its draft')
+
+  buttonByText(page.tree(), 'deleteProfile').props.onClick()
+  await page.settle()
+  assert.equal(unsavedMarker(page), 0, 'the round trip back to the file clears the marker')
+  assert.equal(page.sessionStorage.length, 0, 'the round trip stores no draft')
   page.unmount()
 })
 
@@ -2052,7 +3822,7 @@ test('a file with two invalid profiles can be repaired and saved', async () => {
 
   saveButton(page).props.onClick()
   await page.settle()
-  assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 1, 'one save leaves the page')
+  assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 1, 'the repair save is the only PUT: the rejected file never instant-writes')
   assert.deepEqual(fetch.disk().profiles, {
     a: { routes: {} },
     b: { routes: {} },
@@ -2106,7 +3876,7 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
 
   saveButton(page).props.onClick()
   await page.settle()
-  assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 1)
+  assert.equal(fetch.requests.filter(request => request.startsWith('PUT')).length, 5, 'every dirty switch writes the pointer plus the final save')
   assert.deepEqual(
     Object.keys(fetch.disk().profiles).sort(),
     ['cheap', 'fast', 'large'],
@@ -2422,15 +4192,6 @@ test('a custom-then-inherit round trip stays clean for both inherited forms', as
     assert.equal(storage.length, 1, `${label}: a real route change still stores its draft`)
     page.unmount()
   }
-})
-
-test('every role renders once as a card row with its raw slug', () => {
-  const tree = renderModelsForm()
-  const table = findElements(tree, node => typeof node.type === 'function' && 'routes' in node.props && 'onProvider' in node.props)[0]
-  const slugs = findElements(table.type(table.props), node => String(node.props.className ?? '').includes('pstack-models-roleSlug'))
-    .map(node => node.children.join(''))
-  assert.equal(slugs.length, ROLE_ORDER.length)
-  assert.deepEqual([...slugs].sort(), [...ROLE_ORDER].sort())
 })
 
 const COMPACT_CONFIG = {
@@ -2819,7 +4580,6 @@ test('the compact manage row creates, renames, and deletes profiles inline', asy
   const fetch = userFileFetch({ config: COMPACT_CONFIG })
   const page = mountCompact(fetch)
   await page.settle()
-  const { NO_ACTIVE_PROFILE } = page.module.helpers
   const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
   assert.equal(nameInput(), undefined, 'no inline row before a manage trigger')
 
@@ -2861,12 +4621,9 @@ test('the compact manage row creates, renames, and deletes profiles inline', asy
   manageTrigger(page, 'deleteProfile').props.onClick()
   await page.settle()
   assert.deepEqual(page.confirmCalls, ['deleteProfileConfirm'], 'the delete asks with the localized message')
-  assert.equal(activeProfileSelect(page).props.value, NO_ACTIVE_PROFILE, 'the deleted profile leaves the placeholder')
-  assert.equal(openRoleHeads(page).length + findElements(page.tree(), node => typeof node.props['aria-expanded'] === 'boolean').length, 0, 'no role rows without a profile')
-  assert.ok(
-    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-noActive'))[0],
-    'the no-active-profile message shows',
-  )
+  assert.equal(activeProfileSelect(page).props.value, 'large', 'the pointer lands back on the disk profile')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large'], 'the draft-only profile is gone from the pick')
+  assert.equal(fetch.puts.length, 0, 'the delete of a draft-only profile writes nothing')
   page.unmount()
 })
 
@@ -3060,6 +4817,72 @@ test('a profile pick closes the inline manage row and clears its validation aler
     0,
     'the pick clears the stale validation alert',
   )
+  page.unmount()
+})
+
+test('a clean compact pick writes the pointer at once and asks nothing', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const fetch = mutableDiskFetch(config)
+  const page = mountCompact(fetch)
+  await page.settle()
+
+  choose(activeProfileSelect(page), 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, [], 'the clean pick asks nothing')
+  assert.equal(fetch.puts.length, 1, 'the pick writes the pointer at once')
+  assert.deepEqual(fetch.puts[0].config, { ...plain(config), activeProfile: 'cheap' }, 'the PUT carries the file content plus the pointer')
+  assert.equal(fetch.disk().activeProfile, 'cheap', 'the write landed the pointer')
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the pointer moved')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-footDirty')).length,
+    0,
+    'the pick leaves the page clean',
+  )
+  assert.equal(page.sessionStorage.length, 0, 'the pick stores no draft')
+  assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the footer reports the write')
+  page.unmount()
+})
+
+test('a dirty compact pick asks once, keeps the edit, and a failed write reverts the pointer', async () => {
+  const config = {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: { routes: { 'bug-fix': { provider: 'p', model: 'm', reasoning_effort: 'high' } } }, cheap: { routes: {} } },
+  }
+  const inner = mutableDiskFetch(config)
+  let failPut = false
+  const impl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'PUT' && failPut) {
+      return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL', message: 'server unavailable' } }) }
+    }
+    return inner.impl(url, init)
+  }
+  const page = mountCompact({ impl })
+  await page.settle()
+  choose(budgetSelect(page), 'medium')
+  await page.settle()
+
+  choose(activeProfileSelect(page), 'cheap')
+  await page.settle()
+  assert.deepEqual(page.confirmCalls, ['profileSwitchConfirm'], 'the dirty pick asks the reminder once')
+  assert.equal(inner.puts.length, 1, 'the pick writes the pointer at once')
+  assert.deepEqual(inner.puts[0].config, { ...plain(config), activeProfile: 'cheap' }, 'the PUT carries the file content plus the pointer, never the edit')
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the pointer moved')
+  const stored = JSON.parse(page.sessionStorage.getItem(page.sessionStorage.key(0))).config
+  assert.equal(stored.profiles.large.budget, 'medium', 'the edit stays in the draft')
+  assert.equal(stored.activeProfile, 'cheap', 'the stored draft keeps the switched pointer')
+
+  failPut = true
+  choose(activeProfileSelect(page), 'large')
+  await page.settle()
+  assert.equal(page.confirmCalls.filter(message => message === 'profileSwitchConfirm').length, 2, 'each dirty pick asks once')
+  assert.equal(inner.puts.length, 1, 'the failed write adds no PUT')
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the failed write reverts the pointer')
+  assert.deepEqual(statusTexts(page), ['saveFailed server unavailable'], 'the footer reports the failed write')
   page.unmount()
 })
 

@@ -69,8 +69,9 @@ window.__ModuleLoader__.load({
       return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
     }
 
-    function settingsTextWithoutInherit(config) {
+    function contentText(config) {
       const copy = clone(config)
+      delete copy?.activeProfile
       const profiles = copy?.profiles
       if (!isRouteObject(profiles)) return canonical(copy)
       for (const profile of Object.values(profiles)) {
@@ -80,6 +81,14 @@ window.__ModuleLoader__.load({
         }
       }
       return canonical(copy)
+    }
+
+    function pointerOf(config) {
+      return typeof config?.activeProfile === 'string' ? config.activeProfile : undefined
+    }
+
+    function pendingChanges(config, base) {
+      return contentText(config) !== contentText(base) || pointerOf(config) !== pointerOf(base)
     }
 
     function nextProfileName(profiles) {
@@ -98,6 +107,11 @@ window.__ModuleLoader__.load({
     }
 
     function withSwitchedProfile(draft, name) {
+      if (typeof name !== 'string') {
+        const copy = { ...draft }
+        delete copy.activeProfile
+        return copy
+      }
       return { ...draft, activeProfile: name }
     }
 
@@ -297,9 +311,11 @@ window.__ModuleLoader__.load({
       return `${count} ${routeWord} · ${providers.size} ${providerWord}`
     }
 
-    /** Save is blocked while a load or save runs, without a pending change or migration, or while any row or name is invalid, or a profile name is reserved. */
-    function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName, reservedNames }) {
-      return loading || saving || (!dirty && !migration)
+    /** Save is blocked while a load or save runs, without a pending change or migration,
+     * while the document answers to a session the view left, or while any row or name
+     * is invalid, or a profile name is reserved. */
+    function saveBlocked({ loading, saving, dirty, migration, sessionMismatch, activeIssues, hiddenIssues, blankName, reservedNames }) {
+      return loading || saving || sessionMismatch || (!dirty && !migration)
         || activeIssues.length > 0 || hiddenIssues || blankName
         || reservedNames?.length > 0
     }
@@ -372,6 +388,211 @@ window.__ModuleLoader__.load({
       return { project: list[0]?.path ?? null, scope: list.length === 0 && scope === 'project' ? 'user' : scope }
     }
 
+    const sessions = new Map()
+
+    /** Global document revision: bumped whenever a session's known document changes. */
+    let documentRevision = 0
+
+    function sessionFor(path) {
+      let session = sessions.get(path)
+      if (session === undefined) {
+        session = new DocSession(path)
+        sessions.set(path, session)
+      }
+      return session
+    }
+
+    function sameQuery(a, b) {
+      return a !== null && b !== null && a.scope === b.scope && a.project === b.project
+        && a.sessionId === b.sessionId && a.sessionCwd === b.sessionCwd
+    }
+
+    /** One document session per file path: the single owner of the draft,
+     * the known document, the one in-flight write, and the stored mirror. */
+    class DocSession {
+      constructor(path) {
+        this.path = path
+        this.epoch = 0
+        this.context = null
+        this.base = null
+        this.lastChanged = 0
+        this.draft = null
+        this.mirror = null
+        this.saveState = null
+        this.restored = false
+        this.exists = null
+        this.sourceVersion = null
+        this.readError = null
+        this.readFailed = false
+        this.writing = false
+        this.listeners = new Set()
+      }
+
+      subscribe(listener) {
+        this.listeners.add(listener)
+        return () => this.listeners.delete(listener)
+      }
+
+      pending() {
+        return this.draft !== null && pendingChanges(this.draft, this.base)
+      }
+
+      bump() {
+        this.epoch += 1
+      }
+
+      close() {
+        this.bump()
+      }
+
+      updateDraft(next) {
+        this.draft = next
+        this.persist()
+        this.settle()
+        this.notify()
+      }
+
+      discard() {
+        this.bump()
+        this.draft = clone(this.base)
+        this.restored = false
+        this.saveState = null
+        this.persist()
+        this.notify()
+      }
+
+      applyLoad(body, query, captured, requestedAt) {
+        const loaded = body.config ?? EMPTY_CONFIG
+        const outcome = { adopted: false, restored: false }
+        const readFailed = body.exists === true && body.config === null
+          && body.error !== null && body.error !== undefined
+        const stale = (captured !== null && (this.epoch !== captured.epoch || this.base !== captured.base))
+          || this.lastChanged > requestedAt
+        if (this.draft === null) {
+          const stored = readStoredDraft(this.path)
+          this.base = loaded
+          this.lastChanged = ++documentRevision
+          if (stored !== null && pendingChanges(stored, loaded)) {
+            this.draft = stored
+            this.mirror = stored
+            this.restored = true
+            outcome.restored = true
+          } else {
+            if (stored !== null) removeStoredDraft(this.path)
+            this.draft = clone(loaded)
+          }
+          this.exists = body.exists ?? null
+          this.sourceVersion = body.sourceVersion ?? null
+          this.readError = body.error ?? null
+          this.readFailed = readFailed
+        } else if (stale) {
+          // The body predates the document this session already holds, so
+          // only the query part of the response may land.
+        } else if (this.pending() || this.writing) {
+          this.exists = body.exists ?? null
+          this.sourceVersion = body.sourceVersion ?? null
+          this.readError = body.error ?? null
+          this.readFailed = readFailed
+        } else {
+          this.base = loaded
+          this.lastChanged = ++documentRevision
+          this.draft = clone(loaded)
+          this.exists = body.exists ?? null
+          this.sourceVersion = body.sourceVersion ?? null
+          this.readError = body.error ?? null
+          this.readFailed = readFailed
+          if (this.saveState?.kind === 'error') this.saveState = null
+          outcome.adopted = true
+        }
+        if (this.context === null || !sameQuery(this.context, query)) {
+          this.bump()
+          this.context = query
+        }
+        this.settle()
+        this.notify()
+        return outcome
+      }
+
+      switchProfile(name, { confirm, catalog }) {
+        if (this.pending() && !confirm()) return Promise.resolve(false)
+        const candidate = withSwitchedProfile(this.base, name)
+        const issues = collectIssues(candidate, catalog)
+        if (!Object.hasOwn(this.base.profiles ?? {}, name)
+          || issues.byProfile.size > 0 || issues.hasBlankName || issues.reservedNames.length > 0) {
+          this.updateDraft(withSwitchedProfile(this.draft, name))
+          return Promise.resolve(true)
+        }
+        return this.write('switch', name)
+      }
+
+      save() {
+        return this.write('save')
+      }
+
+      write(kind, name) {
+        if (this.writing) return Promise.resolve(false)
+        this.writing = true
+        this.saveState = { kind: 'saving' }
+        this.notify()
+        return this.runWrite(kind, name)
+      }
+
+      async runWrite(kind, name) {
+        const payload = kind === 'switch' ? withSwitchedProfile(this.base, name) : this.draft
+        try {
+          const body = await putModels(this.context.scope, this.context.project, this.context.sessionId, payload)
+          const written = body?.config ?? clone(payload)
+          const adopted = contentText(this.draft) === contentText(this.base)
+          this.base = written
+          this.lastChanged = ++documentRevision
+          if (kind === 'save') {
+            this.draft = clone(written)
+            const stored = readStoredDraft(this.path)
+            if (stored === null || canonical(stored) === canonical(payload)) this.persist()
+          } else {
+            const next = withSwitchedProfile(this.draft, name)
+            this.draft = adopted ? clone(written) : next
+            const stored = readStoredDraft(this.path)
+            if (stored === null || canonical(stored) === canonical(this.mirror)) this.persist()
+          }
+          this.exists = true
+          this.sourceVersion = 2
+          this.readError = null
+          this.readFailed = false
+          this.saveState = { kind: 'success' }
+          this.writing = false
+          this.settle()
+          this.notify()
+          return true
+        } catch (error) {
+          this.saveState = { kind: 'error', text: formatError(error) }
+          this.writing = false
+          this.settle()
+          this.notify()
+          return false
+        }
+      }
+
+      settle() {
+        if (!this.pending()) this.restored = false
+        if (staleSavedStatus(this.pending(), this.saveState)) this.saveState = null
+      }
+
+      persist() {
+        if (this.pending()) {
+          writeStoredDraft(this.path, this.draft)
+          this.mirror = this.draft
+        } else {
+          removeStoredDraft(this.path)
+          this.mirror = null
+        }
+      }
+
+      notify() {
+        for (const listener of this.listeners) listener()
+      }
+    }
+
     async function readResponse(response) {
       let body = null
       try {
@@ -437,11 +658,9 @@ window.__ModuleLoader__.load({
       saving: 'Saving…',
       saveSuccess: 'Saved.',
       saveFailed: 'Save failed:',
-      saveCheckFailed: 'The file state could not be checked. The save was stopped.',
-      saveConfirm: 'This file already exists. Overwrite it?',
       reloadConfirm: 'Discard unsaved changes and reload?',
       switchConfirm: 'Discard unsaved changes?',
-      profileSwitchConfirm: 'Unsaved changes are kept. Switch profile?',
+      profileSwitchConfirm: 'Unsaved edits to other profiles stay in the draft. Click Save after the switch to write them to the file. Switch profile?',
       scopeLabel: 'Scope',
       scopeProject: 'Project',
       scopeUser: 'User',
@@ -538,11 +757,9 @@ window.__ModuleLoader__.load({
       saving: '正在保存…',
       saveSuccess: '已保存。',
       saveFailed: '保存失败：',
-      saveCheckFailed: '无法确认该文件的状态。已停止保存。',
-      saveConfirm: '该文件已存在。要覆盖吗？',
       reloadConfirm: '放弃未保存的更改并重新加载？',
       switchConfirm: '放弃未保存的更改？',
-      profileSwitchConfirm: '未保存的更改会保留。要切换预设吗？',
+      profileSwitchConfirm: '其他预设的未保存修改会保留在草稿中。切换后仍需点「保存」写入文件。要切换预设吗？',
       scopeLabel: '范围',
       scopeProject: '项目',
       scopeUser: '用户',
@@ -834,30 +1051,27 @@ window.__ModuleLoader__.load({
     function ModelsForm({ t, sessionId, sessionCwd, compact }) {
       const [scope, setScope] = useState('user')
       const [project, setProject] = useState(null)
-      const [data, setData] = useState(null)
-      const [draft, setDraft] = useState(null)
+      const [meta, setMeta] = useState(null)
+      const [attached, setAttached] = useState(null)
+      const [, setRevision] = useState(0)
       const [loadError, setLoadError] = useState(null)
       const [loading, setLoading] = useState(true)
       const [nameDraft, setNameDraft] = useState('')
       const [nameIssue, setNameIssue] = useState(null)
-      const [saveState, setSaveState] = useState(null)
       const [selectReset, setSelectReset] = useState(0)
-      const [restored, setRestored] = useState(false)
       const [openRole, setOpenRole] = useState(null)
       const [manageMode, setManageMode] = useState(null)
       const [renameTarget, setRenameTarget] = useState(null)
       const [renameDraft, setRenameDraft] = useState('')
-      const sequence = useRef(0)
       const bootstrapped = useRef(false)
-      const loadedQuery = useRef(null)
-      const skipNextLoad = useRef(false)
-      const openPath = useRef(null)
-      const lastDirty = useRef(false)
-      const saveInFlight = useRef(false)
+      const loadSeq = useRef(0)
 
-      const catalog = useMemo(() => buildCatalog(data?.routes), [data])
-      const base = data?.config ?? EMPTY_CONFIG
-      const dirty = draft !== null && settingsTextWithoutInherit(draft) !== settingsTextWithoutInherit(base)
+      const catalog = useMemo(() => buildCatalog(meta?.routes), [meta])
+      const base = attached?.base ?? EMPTY_CONFIG
+      const draft = attached?.draft ?? null
+      const saveState = attached?.saveState ?? null
+      const restored = attached?.restored ?? false
+      const dirty = draft !== null && pendingChanges(draft, base)
       const activeProfile = draft !== null
         && typeof draft.activeProfile === 'string'
         && Object.hasOwn(draft.profiles ?? {}, draft.activeProfile)
@@ -870,66 +1084,71 @@ window.__ModuleLoader__.load({
       const hiddenDescription = describeHiddenIssues(issues, activeProfile)
       const saving = saveState !== null && saveState.kind === 'saving'
       const busy = loading || saving
+      const sessionMismatch = attached !== null && attached.context !== null
+        && (attached.context.sessionId !== sessionId || attached.context.sessionCwd !== sessionCwd)
       const saveDisabled = saveBlocked({
         loading,
         saving,
         dirty,
-        migration: data?.sourceVersion === 1,
+        migration: attached?.sourceVersion === 1,
+        sessionMismatch,
         activeIssues: activeRows,
         hiddenIssues,
         blankName: issues.hasBlankName,
         reservedNames: issues.reservedNames,
       })
-
-      /** Every draft change stores at once, so an unmount cannot outrun a passive effect. */
-      function updateDraft(next) {
-        if (settingsTextWithoutInherit(next) !== settingsTextWithoutInherit(base)) writeStoredDraft(data.path, next)
-        else removeStoredDraft(data.path)
-        setDraft(next)
+      const data = attached === null || meta === null ? null : {
+        ...meta,
+        path: attached.path,
+        exists: attached.exists,
+        readFailed: attached.readFailed,
+        sourceVersion: attached.sourceVersion,
+        error: attached.readError,
       }
 
-      const refresh = useCallback(async () => {
-        const id = sequence.current + 1
-        sequence.current = id
+      /** Draft edits go through the doc session, which owns the draft and its stored mirror. */
+      function updateDraft(next) {
+        attached.updateDraft(next)
+      }
+
+      async function refresh() {
+        const request = loadSeq.current + 1
+        loadSeq.current = request
+        const current = () => loadSeq.current === request
+        const captured = attached === null ? null : { path: attached.path, epoch: attached.epoch, base: attached.base }
+        const requestedAt = documentRevision
         setLoading(true)
         setLoadError(null)
         try {
           const body = await fetchModels(scope, project, sessionId, sessionCwd)
-          if (id !== sequence.current) return
+          if (!current()) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
             setProject(change.project)
             setScope(change.scope)
             return
           }
-          setData(body)
-          loadedQuery.current = { scope, project }
-          const loaded = body.config ?? EMPTY_CONFIG
-          // A save owns the page until it completes: the refresh may
-          // update the document, but not the draft or its status.
-          if (!saveInFlight.current) {
-            if (openPath.current !== body.path) {
-              openPath.current = body.path
-              const stored = readStoredDraft(body.path)
-              if (stored !== null && settingsTextWithoutInherit(stored) !== settingsTextWithoutInherit(loaded)) {
-                setDraft(stored)
-                setNameDraft(nextProfileName(stored.profiles ?? {}))
-                setRestored(true)
-              } else {
-                if (stored !== null) removeStoredDraft(body.path)
-                setDraft(clone(loaded))
-                setNameDraft(nextProfileName(loaded.profiles ?? {}))
-                setRestored(false)
-              }
-              setNameIssue(null)
-              setSaveState(null)
-              closeInlineEdit()
-            } else if (!lastDirty.current) {
-              setDraft(clone(loaded))
-              if (compact) closeManageFlow(loaded.profiles)
-              else closeInlineEdit()
-            }
+          const query = { scope, project, sessionId, sessionCwd }
+          const target = sessionFor(body.path)
+          const samePath = captured !== null && captured.path === body.path
+          const outcome = target.applyLoad(body, query, samePath ? captured : null, requestedAt)
+          if (target !== attached) {
+            if (attached !== null) attached.close()
+            setAttached(target)
+            setNameDraft(nextProfileName(target.draft?.profiles ?? {}))
+            setNameIssue(null)
+            closeInlineEdit()
+          } else if (outcome.adopted) {
+            if (compact) closeManageFlow(body.config?.profiles ?? EMPTY_CONFIG.profiles)
+            else closeInlineEdit()
           }
+          if (outcome.restored) setNameDraft(nextProfileName(target.draft?.profiles ?? {}))
+          setMeta({
+            projects: body.projects ?? [],
+            envOverride: body.envOverride ?? null,
+            shadowedBy: body.shadowedBy ?? null,
+            routes: body.routes ?? [],
+          })
           if (!bootstrapped.current) {
             bootstrapped.current = true
             // The server resolved this project from the forwarded session
@@ -940,31 +1159,38 @@ window.__ModuleLoader__.load({
             }
           }
         } catch (error) {
-          if (id !== sequence.current) return
+          if (!current()) return
           setLoadError(error)
           // In user scope a project change only feeds shadowedBy: keep the
           // pick, the draft, and the error, because the file stays the same.
-          if (scope === 'user' && loadedQuery.current?.scope === 'user') return
-          const previous = loadedQuery.current
-          if (previous === null || (previous.scope === scope && previous.project === project)) return
-          // The revert restores the query behind the data on screen, so no
-          // load may follow it: a reload of a pick the registry lost
-          // reconciles away again and loops this failure between the picks.
-          skipNextLoad.current = true
+          if (scope === 'user' && attached?.context?.scope === 'user') return
+          const previous = attached?.context
+          if (previous === undefined || previous === null || (previous.scope === scope && previous.project === project)) return
+          // The revert restores the query the loaded document answers to;
+          // a query that matches the session context needs no new load.
           setScope(previous.scope)
           setProject(previous.project)
         } finally {
-          if (id === sequence.current) setLoading(false)
+          if (current()) setLoading(false)
         }
-      }, [scope, project, sessionId, sessionCwd, compact])
+      }
+
+      const loadKey = [scope, project, sessionId, sessionCwd, compact].join('\u0000')
 
       useEffect(() => {
-        if (skipNextLoad.current) {
-          skipNextLoad.current = false
-          return
+        const query = { scope, project, sessionId, sessionCwd }
+        if (attached !== null && meta !== null && sameQuery(attached.context, query)) {
+          setLoading(false)
+          return undefined
         }
         void refresh()
-      }, [refresh])
+        return () => { loadSeq.current += 1 }
+      }, [loadKey])
+
+      useEffect(() => {
+        if (attached === null) return undefined
+        return attached.subscribe(() => setRevision(revision => revision + 1))
+      }, [attached])
 
       useEffect(() => {
         if (!dirty) return undefined
@@ -976,35 +1202,14 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('beforeunload', warn)
       }, [dirty])
 
-      useEffect(() => {
-        if (staleSavedStatus(dirty, saveState)) setSaveState(null)
-      }, [dirty, saveState])
-
-      useEffect(() => {
-        if (!dirty) setRestored(false)
-      }, [dirty])
-
-      useEffect(() => {
-        lastDirty.current = dirty
-      })
-
       function confirmDiscard() {
         return !dirty || window.confirm(t('switchConfirm'))
-      }
-
-      /** A confirmed discard drops the draft at once, so a failed switch or reload cannot leave it behind. */
-      function discardDraft() {
-        removeStoredDraft(data.path)
-        setDraft(clone(base))
-        setNameDraft(nextProfileName(base.profiles ?? {}))
-        closeInlineEdit()
       }
 
       function onScopeChange(next) {
         if (next === scope || saving) return
         if (!confirmDiscard()) return
-        if (dirty) discardDraft()
-        setSaveState(null)
+        if (dirty) attached.discard()
         setScope(next)
       }
 
@@ -1016,17 +1221,19 @@ window.__ModuleLoader__.load({
             setSelectReset(count => count + 1)
             return
           }
-          if (dirty) discardDraft()
+          if (dirty) attached.discard()
         }
         setProject(next)
       }
 
-      function onSelectProfile(name) {
-        if (name === activeProfile) return false
-        if (dirty && !window.confirm(t('profileSwitchConfirm'))) return false
-        updateDraft(withSwitchedProfile(draft, name))
-        closeInlineEdit()
-        return true
+      async function onSelectProfile(name) {
+        if (name === activeProfile || busy) return false
+        const applied = await attached.switchProfile(name, {
+          confirm: () => window.confirm(t('profileSwitchConfirm')),
+          catalog,
+        })
+        if (applied) closeInlineEdit()
+        return applied
       }
 
       function onNameDraft(value) {
@@ -1080,7 +1287,8 @@ window.__ModuleLoader__.load({
 
       function onDelete() {
         if (activeProfile === null) return false
-        const next = withDeletedProfile(draft)
+        let next = withDeletedProfile(draft)
+        if (contentText(next) === contentText(base)) next = withSwitchedProfile(next, base.activeProfile)
         updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
@@ -1141,58 +1349,16 @@ window.__ModuleLoader__.load({
         updateDraft(removeSeat(draft, role, row.seatIndex))
       }
 
-      /** The file's existence, or null when the check itself failed. */
-      async function fileExistsNow() {
-        try {
-          const body = await fetchModels(scope, project, sessionId)
-          return body?.exists === true
-        } catch {
-          return null
-        }
-      }
-
-      async function onSave() {
+      function onSave() {
         if (saveDisabled) return
-        saveInFlight.current = true
-        setSaveState({ kind: 'saving' })
-        try {
-          const exists = await fileExistsNow()
-          if (exists === null) {
-            setSaveState({ kind: 'error', text: t('saveCheckFailed') })
-            return
-          }
-          if (exists && !window.confirm(t('saveConfirm'))) {
-            setSaveState(null)
-            return
-          }
-          const body = await putModels(scope, project, sessionId, draft)
-          const config = body?.config ?? clone(draft)
-          // Loads that started before the PUT completed carry pre-save
-          // data: retire them, and settle the loading flag their
-          // discarded responses no longer clear.
-          sequence.current += 1
-          setLoading(false)
-          // Remove the stored draft only when no newer edit or page
-          // replaced it while this save was running.
-          const stored = readStoredDraft(data.path)
-          if (stored === null || canonical(stored) === canonical(draft)) removeStoredDraft(data.path)
-          setData(previous => previous === null
-            ? previous
-            : { ...previous, path: body?.path ?? previous.path, config, exists: true, error: null, sourceVersion: 2 })
-          setDraft(clone(config))
-          setSaveState({ kind: 'success' })
-        } catch (error) {
-          setSaveState({ kind: 'error', text: formatError(error) })
-        } finally {
-          saveInFlight.current = false
-        }
+        void attached.save()
       }
 
       async function onReload() {
         if (loading || saving) return
         if (dirty) {
           if (!window.confirm(t('reloadConfirm'))) return
-          discardDraft()
+          attached.discard()
         }
         // A reload drops an in-progress inline flow, so it cannot confirm
         // a generated name against the draft the reload threw away.
@@ -1206,7 +1372,7 @@ window.__ModuleLoader__.load({
 
       function onPickProfile(name) {
         if (name === NO_ACTIVE_PROFILE || !Object.hasOwn(draft.profiles ?? {}, name)) return
-        if (onSelectProfile(name)) closeManageFlow(draft.profiles)
+        void onSelectProfile(name).then(applied => { if (applied) closeManageFlow(draft.profiles) })
       }
 
       function onBudgetChange(value) {
@@ -1407,7 +1573,7 @@ window.__ModuleLoader__.load({
       if (data.shadowedBy) {
         items.push(h('p', { key: 'shadowed', className: 'pstack-models-notice' }, `${t('noticeShadowed')} ${data.shadowedBy}`))
       }
-      if (data.exists === true && data.config === null && data.error) {
+      if (data.readFailed) {
         items.push(h('p', { key: 'read', className: 'pstack-models-notice pstack-models-noticeError' }, `${t('readFailed')} ${data.error}`))
       }
       if (data.sourceVersion === 1) {
@@ -1482,7 +1648,7 @@ window.__ModuleLoader__.load({
                       className: active ? 'pstack-models-profile pstack-models-profileActive' : 'pstack-models-profile',
                       'aria-pressed': active,
                       disabled: busy,
-                      onClick: () => onSelectProfile(name),
+                      onClick: () => { void onSelectProfile(name) },
                     }, active
                       ? [h('span', { key: 'dot', className: 'pstack-models-dot', 'aria-hidden': true }),
                         h('span', { key: 'name', className: 'pstack-models-profileName' }, name)]

@@ -256,7 +256,7 @@ export function mountModelsPage(stubs = {}) {
     }
   }
 
-  return {
+  const page = {
     container,
     React,
     module,
@@ -272,7 +272,20 @@ export function mountModelsPage(stubs = {}) {
         if (typeof cell.cleanup === 'function') cell.cleanup()
       }
     },
+    /** Remount the same module instance with fresh component state: the
+     * module-scoped doc sessions and their in-flight work stay alive. */
+    remount() {
+      unmounted = false
+      hookCells.length = 0
+      effectCells.length = 0
+      cursor = 0
+      effectCursor = 0
+      tree = null
+      render()
+      return page
+    },
   }
+  return page
 }
 
 /** Every stub element that matches, depth first, over the invoked tree. */
