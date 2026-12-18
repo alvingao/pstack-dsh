@@ -2276,16 +2276,22 @@ test('composing Enter and Escape leave the sidebar inline edit untouched', async
   cardEditInput(page).props.onChange({ target: { value: '大模型1' } })
   await page.settle()
 
-  cardEditInput(page).props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  cardEditInput(page).props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true, keyCode: 229 }, preventDefault() {} })
   await page.settle()
   assert.notEqual(cardEditInput(page), undefined, 'a composing Enter keeps the inline edit open')
   assert.equal(cardEditInput(page).props.value, '大模型1', 'a composing Enter keeps the composition text')
   assert.deepEqual(profileNames(page), ['cheap'], 'a composing Enter renames nothing')
 
-  cardEditInput(page).props.onKeyDown({ key: 'Escape', isComposing: true })
+  cardEditInput(page).props.onKeyDown({ key: 'Escape', nativeEvent: { isComposing: true, keyCode: 229 } })
   await page.settle()
   assert.notEqual(cardEditInput(page), undefined, 'a composing Escape keeps the inline edit open')
   assert.equal(cardEditInput(page).props.value, '大模型1', 'a composing Escape keeps the composition text')
+
+  cardEditInput(page).props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false, keyCode: 229 }, preventDefault() {} })
+  await page.settle()
+  assert.notEqual(cardEditInput(page), undefined, 'a Safari-shape Enter keeps the inline edit open')
+  assert.equal(cardEditInput(page).props.value, '大模型1', 'a Safari-shape Enter keeps the composition text')
+  assert.deepEqual(profileNames(page), ['cheap'], 'a Safari-shape Enter renames nothing')
 
   cardEditInput(page).props.onKeyDown({ key: 'Enter', preventDefault() {} })
   await page.settle()
@@ -2938,16 +2944,22 @@ test('composing Enter and Escape leave the compact rename row untouched', async 
   nameInput().props.onChange({ target: { value: '大模型1' } })
   await page.settle()
 
-  nameInput().props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  nameInput().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true, keyCode: 229 }, preventDefault() {} })
   await page.settle()
   assert.notEqual(nameInput(), undefined, 'a composing Enter keeps the rename row open')
   assert.equal(nameInput().props.value, '大模型1', 'a composing Enter keeps the composition text')
   assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheap'], 'a composing Enter renames nothing')
 
-  nameInput().props.onKeyDown({ key: 'Escape', isComposing: true })
+  nameInput().props.onKeyDown({ key: 'Escape', nativeEvent: { isComposing: true, keyCode: 229 } })
   await page.settle()
   assert.notEqual(nameInput(), undefined, 'a composing Escape keeps the rename row open')
   assert.equal(nameInput().props.value, '大模型1', 'a composing Escape keeps the composition text')
+
+  nameInput().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false, keyCode: 229 }, preventDefault() {} })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'a Safari-shape Enter keeps the rename row open')
+  assert.equal(nameInput().props.value, '大模型1', 'a Safari-shape Enter keeps the composition text')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheap'], 'a Safari-shape Enter renames nothing')
 
   nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
   await page.settle()
@@ -2967,16 +2979,22 @@ test('composing Enter and Escape leave the compact create row untouched', async 
   nameInput().props.onChange({ target: { value: '大模型1' } })
   await page.settle()
 
-  nameInput().props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  nameInput().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true, keyCode: 229 }, preventDefault() {} })
   await page.settle()
   assert.notEqual(nameInput(), undefined, 'a composing Enter keeps the create row open')
   assert.equal(nameInput().props.value, '大模型1', 'a composing Enter keeps the composition text')
   assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large'], 'a composing Enter creates nothing')
 
-  nameInput().props.onKeyDown({ key: 'Escape', isComposing: true })
+  nameInput().props.onKeyDown({ key: 'Escape', nativeEvent: { isComposing: true, keyCode: 229 } })
   await page.settle()
   assert.notEqual(nameInput(), undefined, 'a composing Escape keeps the create row open')
   assert.equal(nameInput().props.value, '大模型1', 'a composing Escape keeps the composition text')
+
+  nameInput().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false, keyCode: 229 }, preventDefault() {} })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'a Safari-shape Enter keeps the create row open')
+  assert.equal(nameInput().props.value, '大模型1', 'a Safari-shape Enter keeps the composition text')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large'], 'a Safari-shape Enter creates nothing')
 
   nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
   await page.settle()
