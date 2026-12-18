@@ -17,7 +17,7 @@ Read [the feature map](features/README.md) before a drive.
 
 ## Launch
 
-Use the DSH session shell for this workspace. `DSH_INSTALL_DIR` and `DSH_NODE_EXECUTABLE` must identify DSH `0.3.0-rc.3`. Use Node.js 22 or newer, Chrome at the default macOS path or `CHROME_PATH`, and `zstd` on `PATH`.
+Use the DSH session shell for this workspace. `DSH_INSTALL_DIR` and `DSH_NODE_EXECUTABLE` must identify DSH `0.3.0-rc.4`. Use Node.js 22 or newer, Chrome at the default macOS path or `CHROME_PATH`, and `zstd` on `PATH`.
 
 ```sh
 node "$VERIFY" launch
@@ -46,7 +46,7 @@ node "$VERIFY" doctor
 
 Run this first when the page or state looks wrong. Doctor is read-only. It checks both recorded processes, the disposable runtime root, the DSH version, the plugin source hashes, the profile bundle link, the run-local documents path, the Chrome target origin, authenticated `GET /`, and `GET /pstack/api/models?scope=user` with the run-local path. It writes no file, starts no install, and does not build. It exits `1` with a reason on failure.
 
-The map is proved on DSH `0.3.0-rc.3`. Doctor fails on another DSH version. Recheck the selectors and the map before you use a newer DSH release. If the source changed after launch, start a new run.
+The map is proved on DSH `0.3.0-rc.4`. Doctor fails on another DSH version. Recheck the selectors and the map before you use a newer DSH release. If the source changed after launch, start a new run.
 
 ## Drive
 
@@ -96,7 +96,7 @@ Run the complete seeded proof after a plugin or harness change:
 node "$VERIFY" proof
 ```
 
-`proof` makes a fresh run. It covers each mapped feature, confirms that Doctor is read-only with a repository and runtime snapshot, runs the repository checks under the isolated environment, injects a conflicting `PSTACK_DSH_ROUTES` value into the launch environment, confirms the helper scrubs it, and then cleans up. It fails on any missing assertion, Doctor write, or lost evidence. It keeps every artifact.
+`proof` makes a fresh run. It covers the Configure page with rename, duplicate, and delete, sticky mode, and bundled skill loading. Drive the Settings section by hand. `proof` confirms that Doctor is read-only with a repository and runtime snapshot, runs the repository checks under the isolated environment, injects a conflicting `PSTACK_DSH_ROUTES` value into the launch environment, confirms the helper scrubs it, and then cleans up. It fails on any missing assertion, Doctor write, or lost evidence. It keeps every artifact.
 
 ## Cleanup
 

@@ -33,7 +33,7 @@ const TMP_BASE = (() => {
 const PLUGIN_NAME = '@tanyun/pstack-dsh'
 const PLUGIN_ROW_ID = 'pstack-dsh'
 const WORKSPACE_ROW_ID = 'workspace-controller'
-const VERIFIED_DSH_VERSION = '0.3.0-rc.3'
+const VERIFIED_DSH_VERSION = '0.3.0-rc.4'
 const ROUTE_FILE = path.join('.dsh', 'pstack-models.json')
 
 const SCRUB_ENV = [
@@ -1912,7 +1912,7 @@ Active profile: \`verify-project\`.`,
       hasHarnessHeader: howSkill.hasHarnessHeader,
       roleRoutes: howSkill.roleRoutes,
     })
-    check('the sticky reminder is injected on the first step of the next turn', {
+    check('the sticky reminder is injected on the first step of the turn', {
       seq: reminder.seq,
       roleRoutes: reminder.roleRoutes,
     })
@@ -1935,6 +1935,108 @@ Active profile: \`verify-project\`.`,
     })
     run('snapshot skill invocation', ['snapshot', '--name', '07-skill-invoked'])
     run('screenshot skill invocation', ['screenshot', '--name', '07-skill-invoked'])
+
+    // Every turn while on adds one reminder; off stops it.
+    const flatHow = current => current.sessions.flatMap(session => session.skills).filter(skill => skill.name === 'how')
+    const flatCredential = current => current.sessions.flatMap(session => session.errors).filter(error => error.code === 'MISSING_CREDENTIAL')
+    const flatReminders = current => current.sessions.flatMap(session => session.reminders)
+    const remindersAfterFirstTurn = reminders.length
+    run('send a second how turn while on', ['send', '--text', '/how what else does it do?'])
+    const secondTurn = await waitForInspect(current => flatHow(current).length >= 2
+      && flatCredential(current).length >= 2
+      && flatReminders(current).length >= remindersAfterFirstTurn + 1, 'the second-turn reminder', 20000)
+    if (flatReminders(secondTurn).length !== remindersAfterFirstTurn + 1) {
+      fail(`Expected one more reminder on the second turn: ${flatReminders(secondTurn).length}`)
+    }
+    check('every turn while on adds one sticky reminder', { before: remindersAfterFirstTurn, after: flatReminders(secondTurn).length })
+
+    await expectMode('pstack-mode off stops the reminder', 'off', 'success', 'pstack mode is off for this session.')
+    const howBeforeOff = flatHow(secondTurn).length
+    const credentialBeforeOff = flatCredential(secondTurn).length
+    run('send a how turn after off', ['send', '--text', '/how once more?'])
+    const afterOff = await waitForInspect(current => flatHow(current).length >= howBeforeOff + 1
+      && flatCredential(current).length >= credentialBeforeOff + 1, 'the how skill after off', 20000)
+    if (flatReminders(afterOff).length !== flatReminders(secondTurn).length) {
+      fail(`A reminder appeared after pstack-mode off: ${flatReminders(afterOff).length}`)
+    }
+    check('no sticky reminder after pstack-mode off', { reminders: flatReminders(afterOff).length, howSkills: flatHow(afterOff).length })
+    await saveEvidence('state-after-reminder-turns.json', {
+      skills: flatHow(afterOff).map(skill => ({ seq: skill.seq, name: skill.name })),
+      reminders: flatReminders(afterOff).map(item => ({ seq: item.seq })),
+      errors: flatCredential(afterOff).map(error => ({ seq: error.seq, code: error.code })),
+    })
+
+    // Profile rename, duplicate, and delete on the wide Configure page. The page
+    // opens on Project because the project file exists, so switch to User first.
+    run('open Plugins for profile operations', ['click', '--role', 'button', '--name', 'Plugins'])
+    run('open pstack details for profile operations', ['click', '--role', 'button', '--name', 'View pstack'])
+    run('open pstack Configure for profile operations', ['click', '--role', 'button', '--name', 'Configure pstack'])
+    run('switch to user scope for profile operations', ['click', '--role', 'button', '--name', 'User'])
+    run('expect verify-user before rename', ['expect-aria', '--role', 'button', '--name', 'verify-user'])
+    run('open inline rename', ['click', '--role', 'button', '--name', 'Rename'])
+    run('expect inline rename prefilled', ['expect-value', '--role', 'textbox', '--name', 'Rename', '--value', 'verify-user'])
+    run('type the new profile name', ['fill', '--role', 'textbox', '--name', 'Rename', '--value', 'verify-renamed'])
+    run('confirm rename with Enter', ['press', '--key', 'Enter'])
+    run('expect inline edit closed', ['expect-aria', '--role', 'textbox', '--name', 'Rename', '--not'])
+    run('expect renamed card', ['expect-aria', '--role', 'button', '--name', 'verify-renamed'])
+    run('expect old card gone', ['expect-aria', '--role', 'button', '--name', 'verify-user', '--not'])
+    run('expect dirty draft after rename', ['expect-text', '--text', 'Unsaved changes'])
+    run('snapshot user rename', ['snapshot', '--name', '08-user-rename'])
+    run('open inline rename for cancel', ['click', '--role', 'button', '--name', 'Rename'])
+    run('type a discarded name', ['fill', '--role', 'textbox', '--name', 'Rename', '--value', 'discarded'])
+    run('cancel rename with Escape', ['press', '--key', 'Escape'])
+    run('expect cancelled rename kept the name', ['expect-aria', '--role', 'button', '--name', 'verify-renamed'])
+    run('expect discarded name absent', ['expect-aria', '--role', 'button', '--name', 'discarded', '--not'])
+    run('name the duplicate', ['fill', '--role', 'textbox', '--name', 'Profile name', '--value', 'verify-copy'])
+    run('duplicate the active profile', ['click', '--role', 'button', '--name', 'Duplicate'])
+    run('expect duplicated card', ['expect-aria', '--role', 'button', '--name', 'verify-copy'])
+    run('expect duplicate kept the model', ['expect-value', '--role', 'combobox', '--name', 'feature, refactoring: Model', '--value', 'deepseek-flash'])
+    run('expect duplicate kept the effort', ['expect-value', '--role', 'combobox', '--name', 'feature, refactoring: Effort', '--value', 'high'])
+    run('expect profile name field reset', ['expect-value', '--role', 'textbox', '--name', 'Profile name', '--value', 'profile'])
+    run('snapshot user duplicate', ['snapshot', '--name', '09-user-duplicate'])
+    run('open inline rename for a used name', ['click', '--role', 'button', '--name', 'Rename'])
+    run('type a used name', ['fill', '--role', 'textbox', '--name', 'Rename', '--value', 'verify-renamed'])
+    run('expect used-name issue', ['expect-text', '--text', 'That name is already used.'])
+    run('press Enter on a used name', ['press', '--key', 'Enter'])
+    run('expect used-name edit stays open', ['expect-value', '--role', 'textbox', '--name', 'Rename', '--value', 'verify-renamed'])
+    run('escape the used-name edit', ['press', '--key', 'Escape'])
+    run('expect duplicate still active', ['expect-aria', '--role', 'button', '--name', 'verify-copy'])
+    run('name a temporary profile', ['fill', '--role', 'textbox', '--name', 'Profile name', '--value', 'verify-tmp'])
+    run('open inline rename before New', ['click', '--role', 'button', '--name', 'Rename'])
+    run('expect inline edit before New', ['expect-aria', '--role', 'textbox', '--name', 'Rename'])
+    run('choose New during the inline edit', ['click', '--role', 'button', '--name', 'New'])
+    run('expect New closed the inline edit', ['expect-aria', '--role', 'textbox', '--name', 'Rename', '--not'])
+    run('expect temporary profile active', ['expect-aria', '--role', 'button', '--name', 'verify-tmp'])
+    run('delete the temporary profile', ['click', '--role', 'button', '--name', 'Delete'])
+    run('expect temporary profile gone', ['expect-aria', '--role', 'button', '--name', 'verify-tmp', '--not'])
+    run('select the duplicate for delete', ['click', '--role', 'button', '--name', 'verify-copy'])
+    run('delete the duplicate', ['click', '--role', 'button', '--name', 'Delete'])
+    run('expect duplicate gone', ['expect-aria', '--role', 'button', '--name', 'verify-copy', '--not'])
+    run('expect no active profile after delete', ['expect-text', '--text', 'No profile is active'])
+    run('expect renamed profile remains', ['expect-aria', '--role', 'button', '--name', 'verify-renamed'])
+    run('snapshot user delete', ['snapshot', '--name', '10-user-delete'])
+    inspectNow = inspect()
+    if (inspectNow.userFile.config?.activeProfile !== 'verify-user') fail('Profile operations changed the user file before Save')
+    run('select the renamed profile', ['click', '--role', 'button', '--name', 'verify-renamed'])
+    run('save profile operations', ['click', '--role', 'button', '--name', 'Save'])
+    run('expect profile operations saved', ['expect-text', '--text', 'Saved.'])
+    run('snapshot user resaved', ['snapshot', '--name', '11-user-resaved'])
+    run('screenshot user resaved', ['screenshot', '--name', '11-user-resaved'])
+    inspectNow = inspect()
+    const renamedProfiles = Object.keys(inspectNow.userFile.config?.profiles ?? {})
+    const renamedRoute = inspectNow.userFile.config?.profiles?.['verify-renamed']?.routes?.['feature, refactoring']
+    if (inspectNow.userFile.config?.activeProfile !== 'verify-renamed') fail('Save did not keep verify-renamed active')
+    if (renamedProfiles.length !== 1 || renamedProfiles[0] !== 'verify-renamed') fail(`Unexpected profiles after save: ${JSON.stringify(renamedProfiles)}`)
+    if (renamedRoute?.provider !== 'deepseek-official' || renamedRoute?.model !== 'deepseek-flash' || renamedRoute?.reasoning_effort !== 'high') {
+      fail(`Rename lost the route: ${JSON.stringify(renamedRoute)}`)
+    }
+    if (inspectNow.projectFile.config?.activeProfile !== 'verify-project') fail('Profile operations changed the project file')
+    await saveEvidence('state-after-profile-ops.json', { userFile: inspectNow.userFile, projectFile: inspectNow.projectFile })
+    check('rename, duplicate, and delete edit the draft; Save writes only the renamed profile', {
+      activeProfile: inspectNow.userFile.config.activeProfile,
+      profiles: renamedProfiles,
+      route: renamedRoute,
+    })
   } catch (error) {
     failure = error
   } finally {

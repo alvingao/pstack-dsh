@@ -5,7 +5,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Run from the repository root with `VERIFY="$PWD/.dsh/skills/verify-pstack/scripts/verify.mjs"`.
-- Use the DSH shell environment. `DSH_INSTALL_DIR` and `DSH_NODE_EXECUTABLE` must identify DSH `0.3.0-rc.3`.
+- Use the DSH shell environment. `DSH_INSTALL_DIR` and `DSH_NODE_EXECUTABLE` must identify DSH `0.3.0-rc.4`.
 - Run `node "$VERIFY" launch` for a fresh disposable run. Run `node "$VERIFY" doctor` and require exit code `0`.
 - The baseline is a fresh DSH home, a fresh user home, the run-local workspace, English UI, light theme, and no pstack route file.
 - The fresh model catalog has the visible provider `DeepSeek API` and model `deepseek-flash`. Selecting that model sets effort `high`.
@@ -30,7 +30,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Keep the accepted artifacts in `.verify-artifacts/pstack/<run-id>/`.
 - Record the feature ID, entry point, run ID, and artifact path with every report.
 - Report an unmet precondition as a failed path. Mark a path that needs a provider as `precondition-blocked`; do not report a model answer when DSH logs `MISSING_CREDENTIAL`.
-- The `proof` command covers every feature in this map. A manual drive of one feature is evidence for that feature only.
+- The `proof` command covers the Configure page, sticky mode, and bundled skill loading. Drive the Settings section by hand from a fresh run. A manual drive of one feature is evidence for that feature only.
 
 ## Feature entry contract
 
@@ -38,7 +38,7 @@ Each feature file starts with an H1 title and one paragraph. It then uses exactl
 
 ## Features
 
-- [Configure model routes](models-configuration.md) covers the Plugins → pstack Configure page, profile creation, role routes, both scopes, and the shadow notice.
+- [Configure model routes](models-configuration.md) covers the Plugins → pstack Configure page, profile creation, rename, duplicate, and delete, role routes, both scopes, and the shadow notice.
 - [pstack models in DSH Settings](settings-models.md) covers the Settings section, its compact profile card, panel seat stacking, and the user-file save.
 - [Sticky pstack mode](pstack-mode.md) covers `/pstack-mode on|off|status`, invalid input, and durable command evidence.
 - [Bundled skill loading](bundled-skills.md) covers `/how` loading, the DSH header, route injection, the sticky reminder, and the provider precondition.
