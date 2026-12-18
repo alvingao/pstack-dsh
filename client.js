@@ -311,9 +311,11 @@ window.__ModuleLoader__.load({
       return `${count} ${routeWord} · ${providers.size} ${providerWord}`
     }
 
-    /** Save is blocked while a load or save runs, without a pending change or migration, or while any row or name is invalid, or a profile name is reserved. */
-    function saveBlocked({ loading, saving, dirty, migration, activeIssues, hiddenIssues, blankName, reservedNames }) {
-      return loading || saving || (!dirty && !migration)
+    /** Save is blocked while a load or save runs, without a pending change or migration,
+     * while the document answers to a session the view left, or while any row or name
+     * is invalid, or a profile name is reserved. */
+    function saveBlocked({ loading, saving, dirty, migration, sessionMismatch, activeIssues, hiddenIssues, blankName, reservedNames }) {
+      return loading || saving || sessionMismatch || (!dirty && !migration)
         || activeIssues.length > 0 || hiddenIssues || blankName
         || reservedNames?.length > 0
     }
@@ -388,6 +390,9 @@ window.__ModuleLoader__.load({
 
     const sessions = new Map()
 
+    /** Global document revision: bumped whenever a session's known document changes. */
+    let documentRevision = 0
+
     function sessionFor(path) {
       let session = sessions.get(path)
       if (session === undefined) {
@@ -403,13 +408,14 @@ window.__ModuleLoader__.load({
     }
 
     /** One document session per file path: the single owner of the draft,
-     * the known document, the serialized writes, and the stored mirror. */
+     * the known document, the one in-flight write, and the stored mirror. */
     class DocSession {
       constructor(path) {
         this.path = path
         this.epoch = 0
         this.context = null
         this.base = null
+        this.lastChanged = 0
         this.draft = null
         this.mirror = null
         this.saveState = null
@@ -417,8 +423,8 @@ window.__ModuleLoader__.load({
         this.exists = null
         this.sourceVersion = null
         this.readError = null
+        this.readFailed = false
         this.writing = false
-        this.chain = Promise.resolve()
         this.listeners = new Set()
       }
 
@@ -455,26 +461,30 @@ window.__ModuleLoader__.load({
         this.notify()
       }
 
-      applyLoad(body, query, captured) {
+      applyLoad(body, query, captured, requestedAt) {
         const loaded = body.config ?? EMPTY_CONFIG
         const outcome = { adopted: false, restored: false }
-        const stale = captured !== null && (this.epoch !== captured.epoch || this.base !== captured.base)
+        const readFailed = body.exists === true && body.config === null
+          && body.error !== null && body.error !== undefined
+        const stale = (captured !== null && (this.epoch !== captured.epoch || this.base !== captured.base))
+          || this.lastChanged > requestedAt
         if (this.draft === null) {
           const stored = readStoredDraft(this.path)
+          this.base = loaded
+          this.lastChanged = ++documentRevision
           if (stored !== null && pendingChanges(stored, loaded)) {
-            this.base = loaded
             this.draft = stored
             this.mirror = stored
             this.restored = true
             outcome.restored = true
           } else {
             if (stored !== null) removeStoredDraft(this.path)
-            this.base = loaded
             this.draft = clone(loaded)
           }
           this.exists = body.exists ?? null
           this.sourceVersion = body.sourceVersion ?? null
           this.readError = body.error ?? null
+          this.readFailed = readFailed
         } else if (stale) {
           // The body predates the document this session already holds, so
           // only the query part of the response may land.
@@ -482,12 +492,16 @@ window.__ModuleLoader__.load({
           this.exists = body.exists ?? null
           this.sourceVersion = body.sourceVersion ?? null
           this.readError = body.error ?? null
+          this.readFailed = readFailed
         } else {
           this.base = loaded
+          this.lastChanged = ++documentRevision
           this.draft = clone(loaded)
           this.exists = body.exists ?? null
           this.sourceVersion = body.sourceVersion ?? null
           this.readError = body.error ?? null
+          this.readFailed = readFailed
+          if (this.saveState?.kind === 'error') this.saveState = null
           outcome.adopted = true
         }
         if (this.context === null || !sameQuery(this.context, query)) {
@@ -516,27 +530,21 @@ window.__ModuleLoader__.load({
       }
 
       write(kind, name) {
-        const submittedEpoch = this.epoch
+        if (this.writing) return Promise.resolve(false)
         this.writing = true
         this.saveState = { kind: 'saving' }
         this.notify()
-        this.chain = this.chain.then(() => this.runWrite(kind, name, submittedEpoch))
-        return this.chain
+        return this.runWrite(kind, name)
       }
 
-      async runWrite(kind, name, submittedEpoch) {
-        if (submittedEpoch !== this.epoch) {
-          this.writing = false
-          this.saveState = null
-          this.notify()
-          return false
-        }
+      async runWrite(kind, name) {
         const payload = kind === 'switch' ? withSwitchedProfile(this.base, name) : this.draft
         try {
           const body = await putModels(this.context.scope, this.context.project, this.context.sessionId, payload)
           const written = body?.config ?? clone(payload)
           const adopted = contentText(this.draft) === contentText(this.base)
           this.base = written
+          this.lastChanged = ++documentRevision
           if (kind === 'save') {
             this.draft = clone(written)
             const stored = readStoredDraft(this.path)
@@ -550,6 +558,7 @@ window.__ModuleLoader__.load({
           this.exists = true
           this.sourceVersion = 2
           this.readError = null
+          this.readFailed = false
           this.saveState = { kind: 'success' }
           this.writing = false
           this.settle()
@@ -1055,6 +1064,7 @@ window.__ModuleLoader__.load({
       const [renameTarget, setRenameTarget] = useState(null)
       const [renameDraft, setRenameDraft] = useState('')
       const bootstrapped = useRef(false)
+      const loadSeq = useRef(0)
 
       const catalog = useMemo(() => buildCatalog(meta?.routes), [meta])
       const base = attached?.base ?? EMPTY_CONFIG
@@ -1074,11 +1084,14 @@ window.__ModuleLoader__.load({
       const hiddenDescription = describeHiddenIssues(issues, activeProfile)
       const saving = saveState !== null && saveState.kind === 'saving'
       const busy = loading || saving
+      const sessionMismatch = attached !== null && attached.context !== null
+        && (attached.context.sessionId !== sessionId || attached.context.sessionCwd !== sessionCwd)
       const saveDisabled = saveBlocked({
         loading,
         saving,
         dirty,
         migration: attached?.sourceVersion === 1,
+        sessionMismatch,
         activeIssues: activeRows,
         hiddenIssues,
         blankName: issues.hasBlankName,
@@ -1088,7 +1101,7 @@ window.__ModuleLoader__.load({
         ...meta,
         path: attached.path,
         exists: attached.exists,
-        config: attached.base,
+        readFailed: attached.readFailed,
         sourceVersion: attached.sourceVersion,
         error: attached.readError,
       }
@@ -1098,14 +1111,17 @@ window.__ModuleLoader__.load({
         attached.updateDraft(next)
       }
 
-      async function refresh({ explicit = false, isRetired = () => false } = {}) {
-        if (explicit && attached !== null) attached.bump()
+      async function refresh() {
+        const request = loadSeq.current + 1
+        loadSeq.current = request
+        const current = () => loadSeq.current === request
         const captured = attached === null ? null : { path: attached.path, epoch: attached.epoch, base: attached.base }
+        const requestedAt = documentRevision
         setLoading(true)
         setLoadError(null)
         try {
           const body = await fetchModels(scope, project, sessionId, sessionCwd)
-          if (isRetired()) return
+          if (!current()) return
           const change = reconcileProject(project, scope, body.projects)
           if (change !== undefined) {
             setProject(change.project)
@@ -1115,7 +1131,7 @@ window.__ModuleLoader__.load({
           const query = { scope, project, sessionId, sessionCwd }
           const target = sessionFor(body.path)
           const samePath = captured !== null && captured.path === body.path
-          const outcome = target.applyLoad(body, query, samePath ? captured : null)
+          const outcome = target.applyLoad(body, query, samePath ? captured : null, requestedAt)
           if (target !== attached) {
             if (attached !== null) attached.close()
             setAttached(target)
@@ -1143,7 +1159,7 @@ window.__ModuleLoader__.load({
             }
           }
         } catch (error) {
-          if (isRetired()) return
+          if (!current()) return
           setLoadError(error)
           // In user scope a project change only feeds shadowedBy: keep the
           // pick, the draft, and the error, because the file stays the same.
@@ -1155,7 +1171,7 @@ window.__ModuleLoader__.load({
           setScope(previous.scope)
           setProject(previous.project)
         } finally {
-          if (!isRetired()) setLoading(false)
+          if (current()) setLoading(false)
         }
       }
 
@@ -1167,9 +1183,8 @@ window.__ModuleLoader__.load({
           setLoading(false)
           return undefined
         }
-        let retired = false
-        void refresh({ isRetired: () => retired })
-        return () => { retired = true }
+        void refresh()
+        return () => { loadSeq.current += 1 }
       }, [loadKey])
 
       useEffect(() => {
@@ -1558,7 +1573,7 @@ window.__ModuleLoader__.load({
       if (data.shadowedBy) {
         items.push(h('p', { key: 'shadowed', className: 'pstack-models-notice' }, `${t('noticeShadowed')} ${data.shadowedBy}`))
       }
-      if (data.exists === true && data.config === null && data.error) {
+      if (data.readFailed) {
         items.push(h('p', { key: 'read', className: 'pstack-models-notice pstack-models-noticeError' }, `${t('readFailed')} ${data.error}`))
       }
       if (data.sourceVersion === 1) {
