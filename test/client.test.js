@@ -281,11 +281,18 @@ test('profile reducers create, copy, rename, and delete correctly', () => {
   const budgetCopy = withDuplicatedProfile(draft, 'd')
   assert.equal(budgetCopy.profiles.d.budget, 'large')
   assert.deepEqual(plain(budgetCopy.profiles.d.routes), { 'bug-fix': 'inherit-parent' })
-  const renamed = withRenamedProfile(budgetCopy, 'd2')
+  const renamed = withRenamedProfile(budgetCopy, 'd', 'd2')
   assert.equal(renamed.activeProfile, 'd2')
   assert.deepEqual(Object.keys(renamed.profiles), ['a', 'b', 'd2'])
   assert.equal(renamed.profiles.d2.budget, 'large')
-  assert.equal(Object.hasOwn(withRenamedProfile(renamed, 'd2').profiles, 'd2'), true)
+  assert.equal(Object.hasOwn(withRenamedProfile(renamed, 'd2', 'd2').profiles, 'd2'), true)
+  const sideRename = withRenamedProfile(
+    { version: 2, activeProfile: 'a', profiles: { a: { routes: {} }, c: { routes: {} } } },
+    'c',
+    'd',
+  )
+  assert.equal(sideRename.activeProfile, 'a')
+  assert.deepEqual(Object.keys(sideRename.profiles), ['a', 'd'])
   const deleted = withDeletedProfile(renamed)
   assert.equal(deleted.activeProfile, undefined)
   assert.equal(Object.hasOwn(deleted.profiles, 'd2'), false)
@@ -301,12 +308,14 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   assert.equal(profileNameIssue('b', { a: {} }, undefined), null)
   const renamed = withRenamedProfile(
     { version: 2, activeProfile: 'a', profiles: { a: { routes: {} }, c: { routes: {} } } },
+    'a',
     'b',
   )
   assert.equal(renamed.activeProfile, 'b')
   assert.deepEqual(Object.keys(renamed.profiles), ['b', 'c'])
   const reserved = withRenamedProfile(
     { version: 2, activeProfile: 'a', profiles: JSON.parse('{"a":{"routes":{}},"__proto__":{"routes":{}}}') },
+    'a',
     'b',
   )
   assert.deepEqual(Object.keys(reserved.profiles), ['b', '__proto__'])
