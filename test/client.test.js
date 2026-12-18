@@ -2017,6 +2017,10 @@ function cardEditButtons(page) {
   return findElements(cardEditRow(page), node => node.type === 'button')
 }
 
+function newProfileInput(page) {
+  return findElements(page.tree(), node => node.type === 'input' && node.props['aria-label'] === 'namePlaceholder')[0]
+}
+
 function sidebarInputCount(page) {
   return findElements(page.tree(), node => node.type === 'input').length
 }
@@ -2205,6 +2209,59 @@ test('the sidebar inline edit cancels with Escape and closes when another profil
   assert.equal(cardEditInput(page), undefined, 'picking another profile closes the inline edit')
   assert.equal(activeProfileName(page), 'cheap', 'the pick switches the profile')
   assert.deepEqual(profileNames(page), ['large', 'cheap'], 'the closed edit renamed nothing')
+  page.unmount()
+})
+
+test('a clean same-path refresh closes the inline edit so a later New cannot reopen it as an edit', async () => {
+  const fetch = mutableDiskFetch({ version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': 'inherit-parent' } }, cheap: { routes: {} } } })
+  let session = { id: 'session-a' }
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true, useSessions: () => session })
+  await page.settle()
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  cardEditInput(page).props.onChange({ target: { value: 'bigger' } })
+  await page.settle()
+
+  fetch.setDisk({ version: 2, activeProfile: 'cheap', profiles: { cheap: { routes: { 'bug-fix': 'inherit-parent' } } } })
+  session = { id: 'session-b' }
+  newProfileInput(page).props.onChange({ target: { value: 'x' } })
+  await page.settle()
+  assert.equal(cardEditInput(page), undefined, 'the clean same-path refresh closes the inline edit')
+  assert.deepEqual(profileNames(page), ['cheap'], 'the clean same-path refresh follows the disk')
+
+  newProfileInput(page).props.onChange({ target: { value: 'large' } })
+  await page.settle()
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.deepEqual(profileNames(page), ['cheap', 'large'], 'the later New still creates the profile')
+  assert.equal(cardEditInput(page), undefined, 'the stale edit target does not render the new card as an edit')
+  assert.notEqual(buttonByText(page.tree(), 'duplicateProfile'), undefined, 'the card actions stay visible on the new card')
+  assert.equal(activeProfileName(page), 'large', 'the new profile is active with its actions visible')
+  page.unmount()
+})
+
+test('the unchanged Enter keeps the inline edit open and leaves the New-profile input untouched', async () => {
+  const fetch = mutableDiskFetch({ version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': 'inherit-parent' } }, cheap: { routes: {} } } })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  newProfileInput(page).props.onChange({ target: { value: 'typed' } })
+  await page.settle()
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(cardEditInput(page).props.value, 'large', 'the edit starts from the current name')
+
+  cardEditInput(page).props.onKeyDown({ key: 'Enter' })
+  await page.settle()
+  assert.notEqual(cardEditInput(page), undefined, 'the unchanged Enter keeps the inline edit open')
+  assert.equal(cardEditInput(page).props.value, 'large', 'the unchanged Enter keeps the edit draft')
+  assert.equal(newProfileInput(page).props.value, 'typed', 'the unchanged Enter leaves the New-profile input untouched')
+  assert.deepEqual(profileNames(page), ['cheap'], 'the unchanged Enter renames nothing and keeps the edit row')
+  assert.equal(cardEditButtons(page)[0].props.disabled, true, 'Enter obeys the same gate as the disabled confirm')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the unchanged Enter changes no draft',
+  )
   page.unmount()
 })
 
@@ -2877,6 +2934,49 @@ test('a confirmed restore closes the inline manage flow so it cannot confirm a g
   manageTrigger(page, 'newProfile').props.onClick()
   await page.settle()
   assert.equal(nameInput().props.value, 'profile', 'the next inline flow starts from the reset free name')
+  page.unmount()
+})
+
+test('a clean same-path refresh closes the compact rename row so it cannot rename the new active profile', async () => {
+  const fetch = mutableDiskFetch({ version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': 'inherit-parent' } }, cheap: { routes: {} } } })
+  let session = { id: 'session-a' }
+  const page = mountCompact(fetch, { useSessions: () => session })
+  await page.settle()
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'large', 'the rename row prefills the active name')
+  nameInput().props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+
+  fetch.setDisk({ version: 2, activeProfile: 'cheap', profiles: { cheap: { routes: { 'bug-fix': 'inherit-parent' } } } })
+  session = { id: 'session-b' }
+  nameInput().props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+  assert.equal(findElements(page.tree(), node => node.type === 'input').length, 0, 'the clean same-path refresh closes the rename row')
+  assert.equal(activeProfileSelect(page).props.value, 'cheap', 'the refresh follows the new active profile')
+
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'cheap', 'the reopened row renames the profile the user opens it for')
+  page.unmount()
+})
+
+test('the unchanged Enter keeps the compact rename row open', async () => {
+  const fetch = mutableDiskFetch({ version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': 'inherit-parent' } }, cheap: { routes: {} } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(nameInput().props.value, 'large', 'the rename row prefills the active name')
+
+  nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'the unchanged Enter keeps the rename row open')
+  assert.equal(nameInput().props.value, 'large', 'the unchanged Enter keeps the typed name')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheap'], 'the unchanged Enter renames nothing')
+  assert.equal(manageRowButtons(page)[0].props.disabled, true, 'Enter obeys the same gate as the disabled confirm')
   page.unmount()
 })
 
