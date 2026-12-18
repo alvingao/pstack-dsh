@@ -46,7 +46,8 @@ Preconditions:
 - The Settings section always uses the compact layout at every width; it never switches to the wide Configure layout.
 - The `New` and `Rename` manage buttons share their names with the inline confirm buttons. Confirm with `press --key Enter` on the focused inline input instead of a click by name. The compact card has no `Duplicate`. `New` clicked again while the inline row is open resets the name and keeps the row open.
 - `expect-value` reads the visible option label of a combobox, not its `value` attribute. Expect `large · Highest reasoning`, not `large`.
-- When the user file already exists, `Save` asks `This file already exists. Overwrite it?`. The helper accepts every dialog. `Delete` in the compact card asks `Delete the active profile?`.
+- A `Save` on an unchanged file asks nothing. A `Save` over a file changed outside the page asks nothing and overwrites it. `Save` never shows a confirmation dialog for an external change. The helper accepts every dialog. `Delete` in the compact card asks `Delete the active profile?`.
+- A pick in `Active profile` writes the pointer at once. The page moves the profile only when that write lands; a failed write leaves the profile as the file has it.
 - Panel role rows do not render before a profile exists. A single-seat role shows `1 seats`.
 - The Chinese labels are `设置`, `通用设置`, `pstack 模型`, `预设名称`, `推理预算`, `large · 最高推理`, `重命名`, `删除`, `Arena 选手`, `arena runners: 自定义`, `arena runners: 提供商`, `席位 N: 模型`, and `＋ 添加席位`. The Chinese dirty state is `有未保存的更改`, so `expect-text "Unsaved changes"` works only on the English baseline.
 - The `Role routes` hint says `up to 3`; `arena cross-judge pool` stops at two seats.
