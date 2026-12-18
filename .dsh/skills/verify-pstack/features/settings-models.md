@@ -15,7 +15,7 @@ The DSH Settings panel lists a `pstack models` section (Chinese UI: `pstack цибх
 
 - Choose the account menu, then `Settings`.
 - Choose `pstack models` in the settings navigation.
-- Choose `New`, enter a profile name in `Profile name`, and confirm with the inline `New` button.
+- Choose `New`, enter a profile name in the inline `New` field, and confirm with `Enter` or the inline `New` button.
 - Choose a value in `Reasoning budget`.
 - Choose a role row to expand its editor. Choose `Custom` for a seat, pick Provider and Model, then choose `Add seat` for another seat. Choose the role row again to collapse it.
 - Choose `Save`.
