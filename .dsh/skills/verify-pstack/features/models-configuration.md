@@ -18,7 +18,8 @@ The Configure page edits the pstack role-route files for one project or the user
 - Choose `View pstack`, then `Configure pstack`.
 - Choose `Project` or `User` to select the file.
 - Enter a name in `Profile name`, choose `New`, choose `Custom` on a role row, set the role selects, then choose `Save`.
-- Use the `Profile name` field with `Duplicate`, `Rename`, or `Delete` for other profile actions.
+- `Rename` opens an inline edit on the active profile card. Confirm with `Rename` or `Enter`. Cancel with `Cancel` or `Escape`.
+- `Duplicate` copies the active profile under the name in the `Profile name` field. `Delete` removes the active profile.
 
 ## Driving it with verify.mjs
 

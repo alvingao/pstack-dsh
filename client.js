@@ -114,13 +114,12 @@ window.__ModuleLoader__.load({
       return { ...draft, activeProfile: name, profiles: { ...draft.profiles, [name]: copy } }
     }
 
-    function withRenamedProfile(draft, name) {
-      const old = draft.activeProfile
+    function withRenamedProfile(draft, old, name) {
       if (old === undefined || old === name || !Object.hasOwn(draft.profiles, old)) return draft
       const profiles = Object.fromEntries(
         Object.keys(draft.profiles).map(key => [key === old ? name : key, draft.profiles[key]]),
       )
-      return { ...draft, activeProfile: name, profiles }
+      return { ...draft, activeProfile: draft.activeProfile === old ? name : draft.activeProfile, profiles }
     }
 
     function withDeletedProfile(draft) {
@@ -747,6 +746,7 @@ window.__ModuleLoader__.load({
 .pstack-models-cBtnSet{flex:none;display:inline-flex;gap:6px;}
 .pstack-models-compact .pstack-models-buttonSmall{height:26px;}
 .pstack-models-cManageRow{gap:6px;}
+.pstack-models-cManageLabel{flex:none;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);}
 .pstack-models-compact .pstack-models-input{height:28px;font-size:12px;}
 .pstack-models-compact .pstack-models-nameIssue{margin:0;padding:2px 14px 10px;font-size:11px;}
 .pstack-models-cRole{position:relative;}
@@ -845,6 +845,8 @@ window.__ModuleLoader__.load({
       const [restored, setRestored] = useState(false)
       const [openRole, setOpenRole] = useState(null)
       const [manageMode, setManageMode] = useState(null)
+      const [renameTarget, setRenameTarget] = useState(null)
+      const [renameDraft, setRenameDraft] = useState('')
       const sequence = useRef(0)
       const bootstrapped = useRef(false)
       const loadedQuery = useRef(null)
@@ -921,10 +923,11 @@ window.__ModuleLoader__.load({
               }
               setNameIssue(null)
               setSaveState(null)
+              closeInlineEdit()
             } else if (!lastDirty.current) {
-              // The same file stays open in the tab: the editing state
-              // stays, and only a clean draft follows the disk.
               setDraft(clone(loaded))
+              if (compact) closeManageFlow(loaded.profiles)
+              else closeInlineEdit()
             }
           }
           if (!bootstrapped.current) {
@@ -994,6 +997,7 @@ window.__ModuleLoader__.load({
         removeStoredDraft(data.path)
         setDraft(clone(base))
         setNameDraft(nextProfileName(base.profiles ?? {}))
+        closeInlineEdit()
       }
 
       function onScopeChange(next) {
@@ -1021,6 +1025,7 @@ window.__ModuleLoader__.load({
         if (name === activeProfile) return false
         if (dirty && !window.confirm(t('profileSwitchConfirm'))) return false
         updateDraft(withSwitchedProfile(draft, name))
+        closeInlineEdit()
         return true
       }
 
@@ -1040,6 +1045,7 @@ window.__ModuleLoader__.load({
         updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
+        closeInlineEdit()
         return true
       }
 
@@ -1055,21 +1061,20 @@ window.__ModuleLoader__.load({
         updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
+        closeInlineEdit()
         return true
       }
 
-      function onRename() {
-        if (activeProfile === null) return false
-        const name = nameDraft.trim()
-        const issue = profileNameIssue(name, draft.profiles, activeProfile)
-        if (issue !== null) {
-          setNameIssue(issue)
-          return false
-        }
-        const next = withRenamedProfile(draft, name)
+      function onRename(target, value) {
+        if (target === null || !Object.hasOwn(draft.profiles, target)) return false
+        const name = value.trim()
+        if (name === target) return false
+        if (profileNameIssue(name, draft.profiles, target) !== null) return false
+        const next = withRenamedProfile(draft, target, name)
         updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
+        closeInlineEdit()
         return true
       }
 
@@ -1080,6 +1085,24 @@ window.__ModuleLoader__.load({
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
         return true
+      }
+
+      function closeInlineEdit() {
+        setRenameTarget(null)
+        setRenameDraft('')
+      }
+
+      function onInlineRename(name) {
+        setRenameTarget(name)
+        setRenameDraft(name)
+      }
+
+      function onInlineRenameConfirm() {
+        onRename(renameTarget, renameDraft)
+      }
+
+      function onInlineRenameCancel() {
+        closeInlineEdit()
       }
 
       function rowValueOf(role, seatIndex) {
@@ -1210,7 +1233,7 @@ window.__ModuleLoader__.load({
       }
 
       function onManageConfirm() {
-        const done = manageMode === 'rename' ? onRename() : onNew()
+        const done = manageMode === 'rename' ? onRename(activeProfile, nameDraft) : onNew()
         if (done) setManageMode(null)
       }
 
@@ -1223,6 +1246,7 @@ window.__ModuleLoader__.load({
         setManageMode(null)
         setNameIssue(null)
         setNameDraft(nextProfileName(profiles ?? {}))
+        closeInlineEdit()
       }
 
       if (compact) {
@@ -1311,7 +1335,9 @@ window.__ModuleLoader__.load({
         h('fieldset', { className: 'pstack-models-editors', disabled: busy },
           h(ProfileSection, {
             t, draft, activeProfile, shadowed: data.shadowedBy, nameDraft, nameIssue, busy,
-            onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft,
+            renameTarget, renameDraft,
+            onSelectProfile, onNew, onDuplicate, onDelete, onNameDraft,
+            onInlineRename, onRenameDraft: setRenameDraft, onInlineRenameConfirm, onInlineRenameCancel,
           }),
           h(RolesTable, {
             t, catalog, routes: activeRoutes, active: activeProfile, rows: activeRows, busy,
@@ -1391,7 +1417,17 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'pstack-models-notices' }, items)
     }
 
-    function ProfileSection({ t, draft, activeProfile, shadowed, nameDraft, nameIssue, busy, onSelectProfile, onNew, onDuplicate, onRename, onDelete, onNameDraft }) {
+    function ProfileSection({
+      t, draft, activeProfile, shadowed, nameDraft, nameIssue, busy, renameTarget, renameDraft,
+      onSelectProfile, onNew, onDuplicate, onDelete, onNameDraft,
+      onInlineRename, onRenameDraft, onInlineRenameConfirm, onInlineRenameCancel,
+    }) {
+      const editRef = useRef(null)
+      useEffect(() => {
+        if (renameTarget === null) return
+        editRef.current?.focus?.()
+        editRef.current?.select?.()
+      }, [renameTarget])
       const entries = Object.entries(draft?.profiles ?? {})
       const routes = activeProfile !== null ? draft.profiles[activeProfile].routes ?? {} : {}
       return h('section', { className: 'pstack-models-side' },
@@ -1403,24 +1439,60 @@ window.__ModuleLoader__.load({
         h('div', { className: 'pstack-models-cards' },
           entries.map(([name]) => {
             const active = name === activeProfile
+            const editing = renameTarget === name
+            const editIssue = editing ? profileNameIssue(renameDraft.trim(), draft.profiles, name) : null
             return h('div', { key: name, className: active ? 'pstack-models-card pstack-models-cardActive' : 'pstack-models-card' },
-              h('div', { className: 'pstack-models-cardRow' },
-                h('button', {
-                  type: 'button',
-                  className: active ? 'pstack-models-profile pstack-models-profileActive' : 'pstack-models-profile',
-                  'aria-pressed': active,
-                  disabled: busy,
-                  onClick: () => onSelectProfile(name),
-                }, active
-                  ? [h('span', { key: 'dot', className: 'pstack-models-dot', 'aria-hidden': true }),
-                    h('span', { key: 'name', className: 'pstack-models-profileName' }, name)]
-                  : h('span', { className: 'pstack-models-profileName' }, name)),
-                active ? h('span', { className: 'pstack-models-profileTag' }, t('activeProfile')) : null),
+              editing
+                ? [h('div', { key: 'edit', className: 'pstack-models-nameRow' },
+                    h('input', {
+                      ref: editRef,
+                      className: 'pstack-models-input',
+                      value: renameDraft,
+                      placeholder: t('namePlaceholder'),
+                      'aria-label': t('renameProfile'),
+                      disabled: busy,
+                      onChange: event => onRenameDraft(event.target.value),
+                      onKeyDown: event => {
+                        if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          onInlineRenameConfirm()
+                        }
+                        else if (event.key === 'Escape') onInlineRenameCancel()
+                      },
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'pstack-models-button',
+                      disabled: busy || editIssue !== null || renameDraft.trim() === name,
+                      onClick: onInlineRenameConfirm,
+                    }, t('renameProfile')),
+                    h('button', {
+                      type: 'button',
+                      className: 'pstack-models-button pstack-models-buttonGhost',
+                      disabled: busy,
+                      onClick: onInlineRenameCancel,
+                    }, t('cancelLabel'))),
+                  editIssue !== null
+                    ? h('p', { key: 'issue', className: 'pstack-models-nameIssue', role: 'alert' }, t(editIssue))
+                    : null]
+                : h('div', { className: 'pstack-models-cardRow' },
+                    h('button', {
+                      type: 'button',
+                      className: active ? 'pstack-models-profile pstack-models-profileActive' : 'pstack-models-profile',
+                      'aria-pressed': active,
+                      disabled: busy,
+                      onClick: () => onSelectProfile(name),
+                    }, active
+                      ? [h('span', { key: 'dot', className: 'pstack-models-dot', 'aria-hidden': true }),
+                        h('span', { key: 'name', className: 'pstack-models-profileName' }, name)]
+                      : h('span', { className: 'pstack-models-profileName' }, name)),
+                    active ? h('span', { className: 'pstack-models-profileTag' }, t('activeProfile')) : null),
               active
                 ? [h('p', { key: 'summary', className: 'pstack-models-cardSummary' }, profileSummary(t, routes)),
-                  h('div', { key: 'actions', className: 'pstack-models-cardActions' },
+                  editing ? null : h('div', { key: 'actions', className: 'pstack-models-cardActions' },
                     h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost', disabled: busy, onClick: onDuplicate }, t('duplicateProfile')),
-                    h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost', disabled: busy, onClick: onRename }, t('renameProfile')),
+                    h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost', disabled: busy, onClick: () => onInlineRename(name) }, t('renameProfile')),
                     h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonGhost pstack-models-buttonDanger', disabled: busy, onClick: onDelete }, t('deleteProfile')))]
                 : null)
           })),
@@ -1662,7 +1734,17 @@ window.__ModuleLoader__.load({
       onPickProfile, onBudgetChange, onManageNew, onManageRename, onManageDelete,
       onManageConfirm, onManageCancel, onNameDraft,
     }) {
+      const inputRef = useRef(null)
+      useEffect(() => {
+        if (manageMode === null) return
+        inputRef.current?.focus?.()
+        inputRef.current?.select?.()
+      }, [manageMode])
       const entries = Object.entries(draft?.profiles ?? {})
+      const editIssue = manageMode === null
+        ? null
+        : profileNameIssue(nameDraft.trim(), draft.profiles, manageMode === 'rename' ? activeProfile : undefined)
+      const unchanged = manageMode === 'rename' && nameDraft.trim() === activeProfile
       const budget = activeProfile !== null ? draft.profiles[activeProfile].budget : undefined
       const budgetValue = typeof budget === 'string' ? budget : budget === undefined || budget === null ? '' : String(budget)
       const budgetOptions = [
@@ -1717,18 +1799,28 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'pstack-models-button pstack-models-buttonSmall pstack-models-buttonDanger', disabled: busy || activeProfile === null, onClick: onManageDelete }, t('deleteProfile')))),
           manageMode !== null
             ? h('div', { className: 'pstack-models-cRow pstack-models-cManageRow' },
+                h('span', { className: 'pstack-models-cManageLabel' }, manageMode === 'rename' ? t('renameProfile') : t('newProfile')),
                 h('input', {
+                  ref: inputRef,
                   className: 'pstack-models-input',
                   value: nameDraft,
                   placeholder: t('namePlaceholder'),
-                  'aria-label': t('namePlaceholder'),
+                  'aria-label': manageMode === 'rename' ? t('renameProfile') : t('newProfile'),
                   disabled: busy,
                   onChange: event => onNameDraft(event.target.value),
+                  onKeyDown: event => {
+                    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      onManageConfirm()
+                    }
+                    else if (event.key === 'Escape') onManageCancel()
+                  },
                 }),
                 h('button', {
                   type: 'button',
                   className: 'pstack-models-button pstack-models-buttonSmall',
-                  disabled: busy,
+                  disabled: busy || editIssue !== null || unchanged,
                   onClick: onManageConfirm,
                 }, manageMode === 'rename' ? t('renameProfile') : t('newProfile')),
                 h('button', {
@@ -1738,8 +1830,8 @@ window.__ModuleLoader__.load({
                   onClick: onManageCancel,
                 }, t('cancelLabel')))
             : null,
-          nameIssue !== null
-            ? h('p', { className: 'pstack-models-nameIssue', role: 'alert' }, t(nameIssue))
+          (editIssue ?? nameIssue) !== null
+            ? h('p', { className: 'pstack-models-nameIssue', role: 'alert' }, t(editIssue ?? nameIssue))
             : null))
     }
 
