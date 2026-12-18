@@ -2250,7 +2250,7 @@ test('the unchanged Enter keeps the inline edit open and leaves the New-profile 
   await page.settle()
   assert.equal(cardEditInput(page).props.value, 'large', 'the edit starts from the current name')
 
-  cardEditInput(page).props.onKeyDown({ key: 'Enter' })
+  cardEditInput(page).props.onKeyDown({ key: 'Enter', preventDefault() {} })
   await page.settle()
   assert.notEqual(cardEditInput(page), undefined, 'the unchanged Enter keeps the inline edit open')
   assert.equal(cardEditInput(page).props.value, 'large', 'the unchanged Enter keeps the edit draft')
@@ -2262,6 +2262,36 @@ test('the unchanged Enter keeps the inline edit open and leaves the New-profile 
     0,
     'the unchanged Enter changes no draft',
   )
+  page.unmount()
+})
+
+test('composing Enter and Escape leave the sidebar inline edit untouched', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  cardEditInput(page).props.onChange({ target: { value: '大模型1' } })
+  await page.settle()
+
+  cardEditInput(page).props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  await page.settle()
+  assert.notEqual(cardEditInput(page), undefined, 'a composing Enter keeps the inline edit open')
+  assert.equal(cardEditInput(page).props.value, '大模型1', 'a composing Enter keeps the composition text')
+  assert.deepEqual(profileNames(page), ['cheap'], 'a composing Enter renames nothing')
+
+  cardEditInput(page).props.onKeyDown({ key: 'Escape', isComposing: true })
+  await page.settle()
+  assert.notEqual(cardEditInput(page), undefined, 'a composing Escape keeps the inline edit open')
+  assert.equal(cardEditInput(page).props.value, '大模型1', 'a composing Escape keeps the composition text')
+
+  cardEditInput(page).props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await page.settle()
+  assert.equal(cardEditInput(page), undefined, 'the plain Enter commits the rename')
+  assert.deepEqual(profileNames(page), ['大模型1', 'cheap'], 'the plain Enter renames the profile')
+  assert.equal(activeProfileName(page), '大模型1', 'the renamed profile stays active')
   page.unmount()
 })
 
@@ -2843,6 +2873,64 @@ test('the compact rename edit labels its mode, validates live, and confirms with
   await page.settle()
   assert.equal(nameInput(), undefined, 'Escape closes the rename row')
   assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['bigger', 'cheap'], 'Escape keeps the profile names')
+  page.unmount()
+})
+
+test('composing Enter and Escape leave the compact rename row untouched', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  nameInput().props.onChange({ target: { value: '大模型1' } })
+  await page.settle()
+
+  nameInput().props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'a composing Enter keeps the rename row open')
+  assert.equal(nameInput().props.value, '大模型1', 'a composing Enter keeps the composition text')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheap'], 'a composing Enter renames nothing')
+
+  nameInput().props.onKeyDown({ key: 'Escape', isComposing: true })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'a composing Escape keeps the rename row open')
+  assert.equal(nameInput().props.value, '大模型1', 'a composing Escape keeps the composition text')
+
+  nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await page.settle()
+  assert.equal(nameInput(), undefined, 'the plain Enter commits the rename')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['大模型1', 'cheap'], 'the plain Enter renames the profile')
+  assert.equal(activeProfileSelect(page).props.value, '大模型1', 'the renamed profile stays active')
+  page.unmount()
+})
+
+test('composing Enter and Escape leave the compact create row untouched', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  manageTrigger(page, 'newProfile').props.onClick()
+  await page.settle()
+  nameInput().props.onChange({ target: { value: '大模型1' } })
+  await page.settle()
+
+  nameInput().props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'a composing Enter keeps the create row open')
+  assert.equal(nameInput().props.value, '大模型1', 'a composing Enter keeps the composition text')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large'], 'a composing Enter creates nothing')
+
+  nameInput().props.onKeyDown({ key: 'Escape', isComposing: true })
+  await page.settle()
+  assert.notEqual(nameInput(), undefined, 'a composing Escape keeps the create row open')
+  assert.equal(nameInput().props.value, '大模型1', 'a composing Escape keeps the composition text')
+
+  nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await page.settle()
+  assert.equal(nameInput(), undefined, 'the plain Enter creates the profile')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', '大模型1'], 'the plain Enter adds the composed name')
+  assert.equal(activeProfileSelect(page).props.value, '大模型1', 'the created profile is active')
   page.unmount()
 })
 

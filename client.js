@@ -1451,7 +1451,11 @@ window.__ModuleLoader__.load({
                       disabled: busy,
                       onChange: event => onRenameDraft(event.target.value),
                       onKeyDown: event => {
-                        if (event.key === 'Enter') onInlineRenameConfirm()
+                        if (event.isComposing) return
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          onInlineRenameConfirm()
+                        }
                         else if (event.key === 'Escape') onInlineRenameCancel()
                       },
                     }),
@@ -1803,7 +1807,11 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onChange: event => onNameDraft(event.target.value),
                   onKeyDown: event => {
-                    if (event.key === 'Enter') onManageConfirm()
+                    if (event.isComposing) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      onManageConfirm()
+                    }
                     else if (event.key === 'Escape') onManageCancel()
                   },
                 }),
