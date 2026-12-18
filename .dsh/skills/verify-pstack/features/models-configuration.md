@@ -11,6 +11,9 @@ The Configure page edits the pstack role-route files for one project or the user
 - `models-save-user` saves the profile to the run-local user route file.
 - `models-save-project` saves a separate profile to the project route file.
 - `models-shadow` reports that the project file wins for the project.
+- `models-rename` renames the active profile through an inline edit. `Enter` confirms and `Escape` cancels.
+- `models-duplicate` copies the active profile under the name in the `Profile name` field and makes the copy active.
+- `models-delete` removes the active profile with no confirmation and leaves `No profile is active`.
 
 ## How to get to it (user POV)
 
@@ -18,8 +21,8 @@ The Configure page edits the pstack role-route files for one project or the user
 - Choose `View pstack`, then `Configure pstack`.
 - Choose `Project` or `User` to select the file.
 - Enter a name in `Profile name`, choose `New`, choose `Custom` on a role row, set the role selects, then choose `Save`.
-- `Rename` opens an inline edit on the active profile card. Confirm with `Rename` or `Enter`. Cancel with `Cancel` or `Escape`.
-- `Duplicate` copies the active profile under the name in the `Profile name` field. `Delete` removes the active profile.
+- `Rename` opens an inline edit on the active profile card. Confirm with `Rename` or `Enter`. Cancel with `Cancel` or `Escape`. A used or reserved name shows an issue and keeps the edit open.
+- `Duplicate` copies the active profile under the name in the `Profile name` field and makes the copy active. `Delete` removes the active profile with no confirmation.
 
 ## Driving it with verify.mjs
 
@@ -34,14 +37,21 @@ Preconditions:
 - **Save the user profile.** Run `node "$VERIFY" click --role button --name "Save"` and `node "$VERIFY" expect-text --text "Saved."`. Run `node "$VERIFY" snapshot --name 02-user-saved` and `node "$VERIFY" screenshot --name 02-user-saved`. Run `node "$VERIFY" inspect`. The user file exists with `"version": 2`. Its `activeProfile` is `verify-user`. The `feature, refactoring` route uses the provider `deepseek-official`, the model `deepseek-flash`, and `reasoning_effort` `high`.
 - **Create a project profile.** Run `node "$VERIFY" click --role button --name "Project"`. The page shows `No profile is active` for the separate project file. Run `node "$VERIFY" snapshot --name 03-project-baseline` and `node "$VERIFY" screenshot --name 03-project-baseline`. Run `node "$VERIFY" fill --role textbox --name "Profile name" --value verify-project`, `node "$VERIFY" click --role button --name "New"`, `node "$VERIFY" click --role button --name "bug-fix: Custom"`, `node "$VERIFY" select --role combobox --name "bug-fix: Provider" --value "DeepSeek API"`, `node "$VERIFY" select --role combobox --name "bug-fix: Model" --value "deepseek-flash"`, `node "$VERIFY" click --role button --name "Save"`, and `node "$VERIFY" expect-text --text "Saved."`. Run `node "$VERIFY" inspect`. The project file has `activeProfile` `verify-project`. Its `bug-fix` route uses the provider `deepseek-official`, the model `deepseek-flash`, and `reasoning_effort` `high`. The user file still has `verify-user`.
 - **See the shadow notice.** Run `node "$VERIFY" click --role button --name "User"`, `node "$VERIFY" expect-aria --role button --name-contains verify-user`, and `node "$VERIFY" expect-text --text "The project file wins for this project:"`. Run `node "$VERIFY" snapshot --name 05-user-scope-shadowed`. The user scope keeps its own profile and reports the project file as the winner.
-- **Proof.** Run `node "$VERIFY" proof`. It repeats every path above and records the two files in `state-after-user-save.json` and `state-after-project-save.json`.
+- **Rename the user profile.** The page is in the `User` scope on `verify-user`. Run `node "$VERIFY" click --role button --name "Rename"`, `node "$VERIFY" expect-value --role textbox --name "Rename" --value verify-user`, `node "$VERIFY" fill --role textbox --name "Rename" --value verify-renamed`, `node "$VERIFY" press --key Enter`, `node "$VERIFY" expect-aria --role textbox --name "Rename" --not`, `node "$VERIFY" expect-aria --role button --name "verify-renamed"`, `node "$VERIFY" expect-aria --role button --name "verify-user" --not`, and `node "$VERIFY" expect-text --text "Unsaved changes"`. Run `node "$VERIFY" snapshot --name 06-user-rename`. Open `Rename` again, fill `discarded`, and press `Escape`; the card still reads `verify-renamed`. Open `Rename` on the active profile, fill the name of another profile, and the page shows `That name is already used.`; `Enter` keeps the edit open.
+- **Duplicate and delete.** Run `node "$VERIFY" fill --role textbox --name "Profile name" --value verify-copy` and `node "$VERIFY" click --role button --name "Duplicate"`. Run `node "$VERIFY" expect-aria --role button --name "verify-copy"`, `node "$VERIFY" expect-value --role combobox --name "feature, refactoring: Model" --value deepseek-flash`, `node "$VERIFY" expect-value --role combobox --name "feature, refactoring: Effort" --value high`, and `node "$VERIFY" expect-value --role textbox --name "Profile name" --value profile`. The copy is active with the same route, and the field resets. Run `node "$VERIFY" snapshot --name 07-user-duplicate`. Fill `Profile name` with `verify-tmp`, open `Rename`, and choose `New`; the inline edit closes and `verify-tmp` is active. Run `node "$VERIFY" click --role button --name "Delete"`, `node "$VERIFY" click --role button --name "verify-copy"`, `node "$VERIFY" click --role button --name "Delete"`, and `node "$VERIFY" expect-text --text "No profile is active"`. Run `node "$VERIFY" snapshot --name 08-user-delete`. Run `node "$VERIFY" inspect`; the user file still holds `verify-user`, because the draft is not saved.
+- **Save the profile changes.** Run `node "$VERIFY" click --role button --name "verify-renamed"`, `node "$VERIFY" click --role button --name "Save"`, and `node "$VERIFY" expect-text --text "Saved."`. The helper accepts the overwrite dialog. Run `node "$VERIFY" snapshot --name 09-user-resaved` and `node "$VERIFY" inspect`. The user file has `activeProfile` `verify-renamed` and no other profile. The project file is unchanged.
+- **Proof.** Run `node "$VERIFY" proof`. It repeats every path above and records the files in `state-after-user-save.json`, `state-after-project-save.json`, and `state-after-profile-ops.json`.
 
 ## Gotchas
 
-- The page starts in the `User` scope. The `Project` scope edits a different file and starts from its own empty state.
+- On a fresh run the page starts in the `User` scope. When the workspace already has a project route file, the wide page opens on `Project`. The `Project` scope edits a different file and starts from its own empty state.
 - An unset role row shows an inherit chip. Choose that row's `Custom` button to reveal its selects. The button's name is the role plus `Custom`, such as `bug-fix: Custom`.
 - Choose the provider first. The model select fills after the provider changes.
 - Choosing a model applies its default effort. The `deepseek-flash` model applies `high` in this environment.
 - A profile switch or scope switch can ask for confirmation. The seeded path switches only after a save, so no confirmation appears.
+- A second `Save` on an existing file asks `This file already exists. Overwrite it?`. The helper accepts every dialog.
 - The route selectors use exact role names. Use `bug-fix: Provider`, not `Provider`.
 - The project file shadows the user file for sessions in this workspace. A user-scope save does not change the project file.
+- The inline rename textbox is named `Rename`. Use `--role textbox --name "Rename"`. The opener button and the confirm button never show together.
+- `Delete` asks no confirmation on this page. The active profile leaves the draft, and `No profile is active` shows until you choose another profile.
+- `New` while the inline rename is open closes the edit and discards the typed name. `Duplicate` is not reachable while the edit is open.
