@@ -928,6 +928,8 @@ window.__ModuleLoader__.load({
               // The same file stays open in the tab: the editing state
               // stays, and only a clean draft follows the disk.
               setDraft(clone(loaded))
+              if (compact) closeManageFlow(loaded.profiles)
+              else closeInlineEdit()
             }
           }
           if (!bootstrapped.current) {
@@ -1066,6 +1068,7 @@ window.__ModuleLoader__.load({
       function onRename(target, value) {
         if (target === null || !Object.hasOwn(draft.profiles, target)) return false
         const name = value.trim()
+        if (name === target) return false
         if (profileNameIssue(name, draft.profiles, target) !== null) return false
         const next = withRenamedProfile(draft, target, name)
         updateDraft(next)
