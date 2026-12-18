@@ -925,8 +925,6 @@ window.__ModuleLoader__.load({
               setSaveState(null)
               closeInlineEdit()
             } else if (!lastDirty.current) {
-              // The same file stays open in the tab: the clean draft
-              // follows the disk, and the editing flows close.
               setDraft(clone(loaded))
               if (compact) closeManageFlow(loaded.profiles)
               else closeInlineEdit()
