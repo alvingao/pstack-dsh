@@ -7,7 +7,7 @@ import vm from 'node:vm'
 import { handleModelsApi } from '../lib/models-api.js'
 import { ROLE_ORDER, SEAT_LIMITS, readConfig, writeConfig } from '../lib/models.js'
 import { routesFile } from '../lib/routes.js'
-import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage } from './helpers/models-page.js'
+import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage, FakeNode } from './helpers/models-page.js'
 import { withEnv } from './helpers/env.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
@@ -1999,6 +1999,28 @@ function profileNames(page) {
     .map(node => node.children.join(''))
 }
 
+function activeProfileName(page) {
+  const button = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-profileActive'))[0]
+  return findElements(button, node => String(node.props.className ?? '').includes('pstack-models-profileName'))[0].children.join('')
+}
+
+function cardEditInput(page) {
+  return findElements(page.tree(), node => node.type === 'input' && node.props['aria-label'] === 'renameProfile')[0]
+}
+
+function cardEditRow(page) {
+  return findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-nameRow')
+    && findElements(node, child => child.type === 'input' && child.props['aria-label'] === 'renameProfile').length > 0)[0]
+}
+
+function cardEditButtons(page) {
+  return findElements(cardEditRow(page), node => node.type === 'button')
+}
+
+function sidebarInputCount(page) {
+  return findElements(page.tree(), node => node.type === 'input').length
+}
+
 function providerSelect(page, role) {
   return selectByLabel(page.tree(), `${role}: providerColumn`)
 }
@@ -2086,6 +2108,103 @@ test('profile switches keep new profiles and edits across the whole draft', asyn
     ['cheap', 'fast', 'large'],
     'the save writes every profile, including the new one',
   )
+  page.unmount()
+})
+
+test('the sidebar Rename button opens an inline edit on the card and renames in place', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: { 'bug-fix': 'inherit-parent' } }, cheap: { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  assert.equal(sidebarInputCount(page), 1, 'the sidebar starts with only the New-profile input')
+  assert.equal(cardEditInput(page), undefined, 'no inline edit before Rename')
+
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  const editInput = cardEditInput(page)
+  assert.notEqual(editInput, undefined, 'Rename opens the inline edit row')
+  assert.equal(editInput.props.value, 'large', 'the edit is prefilled with the current name')
+  assert.deepEqual(profileNames(page), ['cheap'], 'the edit row replaces the name row of the editing card')
+  assert.equal(buttonByText(page.tree(), 'duplicateProfile'), undefined, 'the Duplicate action hides while the card edits')
+  assert.equal(buttonByText(page.tree(), 'deleteProfile'), undefined, 'the Delete action hides while the card edits')
+  assert.equal(cardEditButtons(page)[0].props.disabled, true, 'confirm is disabled while the name is unchanged')
+
+  editInput.props.onChange({ target: { value: 'bigger' } })
+  await page.settle()
+  assert.equal(cardEditButtons(page)[0].props.disabled, false, 'a changed name enables confirm')
+  cardEditButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.deepEqual(profileNames(page), ['bigger', 'cheap'], 'the confirm renames the profile in the draft')
+  assert.equal(activeProfileName(page), 'bigger', 'the renamed profile stays active')
+  assert.equal(cardEditInput(page), undefined, 'the confirm clears the inline edit')
+  assert.equal(sidebarInputCount(page), 1, 'only the New-profile input remains')
+  assert.ok(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved'))[0],
+    'the rename marks the draft dirty',
+  )
+  page.unmount()
+})
+
+test('the sidebar inline edit shows the live issue and cannot commit a duplicate name', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(cardEditInput(page).props.value, 'large', 'the edit starts from the current name')
+
+  cardEditInput(page).props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  const alert = findElements(page.tree(), node => node.props.role === 'alert'
+    && String(node.props.className ?? '').includes('pstack-models-nameIssue'))[0]
+  assert.equal(alert.children.join(''), 'nameDuplicate', 'the duplicate name shows its live issue under the edit row')
+  assert.equal(cardEditButtons(page)[0].props.disabled, true, 'the confirm cannot commit a duplicate name')
+  cardEditButtons(page)[0].props.onClick()
+  await page.settle()
+  assert.equal(cardEditInput(page).props.value, 'cheap', 'the refused confirm keeps the typed edit draft')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'the refused confirm changes no draft',
+  )
+  assert.notEqual(cardEditInput(page), undefined, 'the edit stays open after the refused confirm')
+  cardEditInput(page).props.onKeyDown({ key: 'Escape' })
+  await page.settle()
+  assert.deepEqual(profileNames(page), ['large', 'cheap'], 'the draft kept the old name')
+  page.unmount()
+})
+
+test('the sidebar inline edit cancels with Escape and closes when another profile is picked', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  cardEditInput(page).props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+  cardEditInput(page).props.onKeyDown({ key: 'Escape' })
+  await page.settle()
+  assert.equal(cardEditInput(page), undefined, 'Escape closes the inline edit')
+  assert.deepEqual(profileNames(page), ['large', 'cheap'], 'Escape keeps the draft unchanged')
+  assert.equal(
+    findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-unsaved')).length,
+    0,
+    'Escape leaves no unsaved change',
+  )
+
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  assert.equal(cardEditInput(page).props.value, 'large', 'a reopened edit prefills the current name again')
+  clickProfile(page, 'cheap')
+  await page.settle()
+  assert.equal(cardEditInput(page), undefined, 'picking another profile closes the inline edit')
+  assert.equal(activeProfileName(page), 'cheap', 'the pick switches the profile')
+  assert.deepEqual(profileNames(page), ['large', 'cheap'], 'the closed edit renamed nothing')
   page.unmount()
 })
 
@@ -2603,6 +2722,70 @@ test('the compact manage row creates, renames, and deletes profiles inline', asy
     findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-noActive'))[0],
     'the no-active-profile message shows',
   )
+  page.unmount()
+})
+
+test('the compact rename edit labels its mode, validates live, and confirms with Enter', async () => {
+  const fetch = userFileFetch({ config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } } })
+  const page = mountCompact(fetch)
+  await page.settle()
+  const focusCalls = []
+  const selectCalls = []
+  FakeNode.prototype.focus = function () { focusCalls.push(this) }
+  FakeNode.prototype.select = function () { selectCalls.push(this) }
+  try {
+    manageTrigger(page, 'renameProfile').props.onClick()
+    await page.settle()
+  } finally {
+    delete FakeNode.prototype.focus
+    delete FakeNode.prototype.select
+  }
+  assert.equal(focusCalls.length, 1, 'opening the edit focuses its input once')
+  assert.equal(selectCalls.length, 1, 'opening the edit selects its text once')
+  assert.equal(focusCalls[0], findElements(page.tree(), node => node.type === 'input')[0].dom, 'the focused node is the edit input')
+  const modeLabel = () => findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-cManageLabel'))[0]
+  assert.equal(modeLabel().children.join(''), 'renameProfile', 'the row labels itself as a rename')
+  const nameInput = () => findElements(page.tree(), node => node.type === 'input')[0]
+  assert.equal(nameInput().props.value, 'large', 'the rename edit prefills the active name')
+  assert.equal(nameInput().props['aria-label'], 'renameProfile', 'the edit input is labelled with the mode')
+  assert.equal(manageRowButtons(page)[0].props.disabled, true, 'the unchanged name disables confirm')
+
+  nameInput().props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  const alert = () => findElements(page.tree(), node => node.props.role === 'alert'
+    && String(node.props.className ?? '').includes('pstack-models-nameIssue'))[0]
+  assert.equal(alert().children.join(''), 'nameDuplicate', 'the duplicate name shows its live issue')
+  assert.equal(manageRowButtons(page)[0].props.disabled, true, 'the invalid name keeps confirm disabled')
+  nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await page.settle()
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['large', 'cheap'], 'Enter cannot commit the invalid rename')
+
+  nameInput().props.onChange({ target: { value: 'bigger' } })
+  await page.settle()
+  assert.equal(alert(), undefined, 'a valid name clears the live issue')
+  assert.equal(manageRowButtons(page)[0].props.disabled, false, 'a valid name enables confirm')
+  nameInput().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await page.settle()
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['bigger', 'cheap'], 'Enter commits the valid rename')
+  assert.equal(activeProfileSelect(page).props.value, 'bigger', 'the renamed profile stays active')
+  assert.equal(nameInput(), undefined, 'Enter closes the edit')
+
+  manageTrigger(page, 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(modeLabel().children.join(''), 'newProfile', 'the row labels itself as a create')
+  nameInput().props.onKeyDown({ key: 'Escape' })
+  await page.settle()
+  assert.equal(nameInput(), undefined, 'Escape closes the create row')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['bigger', 'cheap'], 'Escape created nothing')
+
+  manageTrigger(page, 'renameProfile').props.onClick()
+  await page.settle()
+  nameInput().props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+  nameInput().props.onKeyDown({ key: 'Escape' })
+  await page.settle()
+  assert.equal(nameInput(), undefined, 'Escape closes the rename row')
+  assert.deepEqual(activeProfileSelect(page).children.map(option => option.props.value), ['bigger', 'cheap'], 'Escape keeps the profile names')
   page.unmount()
 })
 
