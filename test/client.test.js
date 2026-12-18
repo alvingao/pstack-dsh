@@ -2295,6 +2295,58 @@ test('composing Enter and Escape leave the sidebar inline edit untouched', async
   page.unmount()
 })
 
+test('a successful New closes the inline edit while an invalid New leaves it untouched', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  cardEditInput(page).props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+
+  newProfileInput(page).props.onChange({ target: { value: 'cheap' } })
+  await page.settle()
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.notEqual(cardEditInput(page), undefined, 'the invalid New leaves the inline edit untouched')
+  assert.equal(cardEditInput(page).props.value, 'renamed', 'the invalid New keeps the typed edit draft')
+  assert.deepEqual(profileNames(page), ['cheap'], 'the invalid New renames nothing')
+
+  newProfileInput(page).props.onChange({ target: { value: 'new1' } })
+  await page.settle()
+  buttonByText(page.tree(), 'newProfile').props.onClick()
+  await page.settle()
+  assert.equal(cardEditInput(page), undefined, 'the successful New closes the inline edit')
+  assert.equal(sidebarInputCount(page), 1, 'no card renders an edit row after the New')
+  assert.deepEqual(profileNames(page), ['large', 'cheap', 'new1'], 'the successful New creates the profile and renames nothing')
+  assert.equal(activeProfileName(page), 'new1', 'the created profile is active')
+  page.unmount()
+})
+
+test('a successful Duplicate closes the inline edit', async () => {
+  const fetch = projectFileFetch({
+    config: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, cheap: { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => true })
+  await page.settle()
+  const duplicate = buttonByText(page.tree(), 'duplicateProfile')
+  buttonByText(page.tree(), 'renameProfile').props.onClick()
+  await page.settle()
+  cardEditInput(page).props.onChange({ target: { value: 'renamed' } })
+  await page.settle()
+  assert.notEqual(duplicate, undefined, 'the active card offers Duplicate before the edit opens')
+
+  duplicate.props.onClick()
+  await page.settle()
+  assert.equal(cardEditInput(page), undefined, 'the successful Duplicate closes the inline edit')
+  assert.equal(sidebarInputCount(page), 1, 'no card renders an edit row after the Duplicate')
+  assert.deepEqual(profileNames(page), ['large', 'cheap', 'profile'], 'the successful Duplicate copies the profile and renames nothing')
+  assert.equal(activeProfileName(page), 'profile', 'the copied profile is active')
+  page.unmount()
+})
+
 function customButton(page, role) {
   const card = findElements(page.tree(), node => String(node.props.className ?? '').includes('pstack-models-roleCard'))
     .find(node => findElements(node, child => String(child.props.className ?? '').includes('pstack-models-roleSlug')

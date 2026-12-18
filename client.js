@@ -1045,6 +1045,7 @@ window.__ModuleLoader__.load({
         updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
+        closeInlineEdit()
         return true
       }
 
@@ -1060,6 +1061,7 @@ window.__ModuleLoader__.load({
         updateDraft(next)
         setNameDraft(nextProfileName(next.profiles))
         setNameIssue(null)
+        closeInlineEdit()
         return true
       }
 
