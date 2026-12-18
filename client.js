@@ -1453,7 +1453,7 @@ window.__ModuleLoader__.load({
                       disabled: busy,
                       onChange: event => onRenameDraft(event.target.value),
                       onKeyDown: event => {
-                        if (event.isComposing) return
+                        if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return
                         if (event.key === 'Enter') {
                           event.preventDefault()
                           onInlineRenameConfirm()
@@ -1809,7 +1809,7 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onChange: event => onNameDraft(event.target.value),
                   onKeyDown: event => {
-                    if (event.isComposing) return
+                    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return
                     if (event.key === 'Enter') {
                       event.preventDefault()
                       onManageConfirm()
