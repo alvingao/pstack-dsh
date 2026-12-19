@@ -106,7 +106,7 @@ When a step needs one of these, write one line, `Skipped on DSH: <step>. <reason
 - `/pstack-mode off` turns it off.
 - `/pstack-mode status` reports the current state.
 
-At the first step of each turn while the mode is on, DSH appends one short reminder with the poteto-mode file, the `docs/harness/dsh.md` pointer, the compact DSH tool mapping, and the role routes. The full skill is not re-injected, so the mode costs one small message per turn, not the whole skill. `/pstack-mode on` applies to the parent session only. Subagents that read skills from disk do not receive the injected header or role routes. A spawned subagent (`subagent`) does not inherit sticky mode. A forked subagent (`subagent_fork`) inherits the parent's events only through the last completed turn, so `/pstack-mode on` recorded after that turn does not reach it. `/poteto-mode` on one message still works exactly as before.
+At the first step of each turn while the mode is on, DSH appends one short reminder with the poteto-mode file, the `docs/harness/dsh.md` pointer, the compact DSH tool mapping, and the role routes. The full skill is not re-injected, so the mode costs one small message per turn, not the whole skill. `/pstack-mode on` applies to the parent session. Subagents that read skills from disk do not receive the injected header or role routes. A spawned subagent (`subagent`) does not inherit sticky mode. A forked subagent (`subagent_fork`) inherits the parent's events only through the last completed turn, so `/pstack-mode on` recorded after that turn does not reach it. `/poteto-mode` on one message still works exactly as before.
 
 ## Session profile
 

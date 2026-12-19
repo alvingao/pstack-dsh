@@ -83,6 +83,7 @@ Preconditions:
 - The `pstack-profile` row in Chat is not proof by itself. Use `inspect` to read the session log.
 - Profile names are case-sensitive file keys. `Small` is not `small`.
 - A name with leading or trailing whitespace is refused on write, and the command trims its argument, so such a name can never be picked.
+- A reserved name (`off`, `status`, `__proto__`, `constructor`, `prototype`) cannot be picked even when a hand-written file holds it. The command answers `"<name>" is a reserved profile name in <project file>. Profiles: ...` and lists only the pickable profiles. `off` and `status` keep their keyword meaning.
 - A bare `/pstack-profile` also reports the status. The observed run used `status`.
 - The pick resolves against the file a skill load reads: `PSTACK_DSH_ROUTES`, then the project file, then the user file. The helper scrubs `PSTACK_DSH_ROUTES`.
 - The error text names the full run-local path of `<project file>`. The `Profiles:` list follows the file's key order.
