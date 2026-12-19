@@ -1268,9 +1268,7 @@ window.__ModuleLoader__.load({
                 if (body && typeof body === 'object' && body.error && typeof body.error.message === 'string') {
                   detail = body.error.message
                 }
-              } catch {
-                // Keep the HTTP status when the error body is unreadable.
-              }
+              } catch {}
             }
             if (!isCurrent()) return
             const status = response && typeof response.status === 'number' ? `HTTP ${response.status}` : ''

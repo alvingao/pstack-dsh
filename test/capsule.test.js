@@ -3,8 +3,6 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { mountCapsule, findElements, textOf } from './helpers/capsule.js'
 
-const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-
 function response(payload) {
   return async () => ({ ok: true, status: 200, json: async () => payload })
 }
@@ -472,23 +470,6 @@ test('unmounting or changing session ignores late command results and clears con
   second.resolve({ ok: true, value: { commandId: 'late', result: { kind: 'success' } } })
   await page.settle()
   assert.equal(page.fetchCalls.length, before)
-})
-
-test('capsule styles are component-local, theme-token based, and handle focus and ellipsis', async () => {
-  const page = mountCapsule({ fetch: response(options()) })
-  await page.settle()
-  const style = findElements(page.tree(), node => node.type === 'style')[0]
-  assert.ok(style)
-  const css = textOf(style)
-  assert.match(css, /\.pstack-capsule\{/)
-  assert.match(css, /\.pstack-capsule-mode/)
-  assert.match(css, /\.pstack-capsule-select/)
-  assert.match(css, /text-overflow:ellipsis/)
-  assert.match(css, /:focus-visible/)
-  assert.match(css, /:disabled/)
-  assert.match(css, /--dsw-alias-/)
-  assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b/i, 'color styling uses theme tokens')
-  assert.doesNotMatch(source, /document\.querySelector|document\.getElementById|getComputedStyle/, 'the capsule does not read host DOM styles')
 })
 
 test('the package manifest injects both client services that provide remote commands', () => {

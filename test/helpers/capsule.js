@@ -1,9 +1,3 @@
-/**
- * Minimal React runner for the pstack composer capsule slot component.
- * Supports state, effects, refs, a controllable fetch, window listeners,
- * and fake timers so the tests can drive visible behavior.
- */
-
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
@@ -14,7 +8,6 @@ function arrayEqual(a, b) {
 }
 
 export function mountCapsule(options = {}) {
-  const executeCalls = []
   const fetchCalls = []
   const timers = new Map()
   let timerSeq = 0
@@ -273,27 +266,17 @@ export function mountCapsule(options = {}) {
   render()
 
   const page = {
-    page: undefined,
-    module,
-    component,
     registrations,
-    localeDicts,
-    dicts,
-    t,
     state,
-    props,
-    executeCalls,
     remoteCalls,
     fetchCalls,
     timers,
     tree: () => tree,
     settle,
     render,
-    renderNow: render,
     unmount,
     runTimers,
     fireWindowFocus,
-    windowListeners,
     setProps(next) {
       Object.assign(props, next)
       render()
@@ -307,9 +290,6 @@ export function mountCapsule(options = {}) {
     },
     setFetch(fn) {
       fetchImpl = fn
-    },
-    getExecute() {
-      return executeImpl
     },
   }
   return page
@@ -331,14 +311,4 @@ export function textOf(node) {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')
   return (node.children ?? []).map(textOf).join('')
-}
-
-export function elementByType(root, type) {
-  return findElements(root, node => node.type === type)
-}
-
-export function optionLabels(select) {
-  return select.children
-    .filter(child => child && child.type === 'option')
-    .map(option => textOf(option))
 }
