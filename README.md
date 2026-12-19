@@ -21,6 +21,7 @@ If pstack helps you, star and support the [original project](https://github.com/
 - **`/poteto-mode`** with **23 playbooks**: investigation, bug fix, perf, hillclimb, runtime and trace forensics, feature, refactoring, prototype, visual parity, authoring a skill, eval, babysit, shipping, autonomous run, autopilot-full, autopilot-stack, session pickup, pause safely, multi-phase plan, worktree cleanup, and opening a PR.
 - **61 skills**: workflow skills such as `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/deslop`, `/unslop`, `/technical-writing`; 24 `principle-*` skills; verification, formal verification, statechart, and review skills.
 - **`/pstack-mode on|off|status`**, a per-session sticky mode that replaces Cursor Custom Modes. The full skill is not re-injected every turn; a short reminder points at it.
+- **`/pstack-profile <profile>|off|status`**, a per-session pick of one model-route profile. The file's `activeProfile` stays unchanged for other sessions and new sessions.
 - **Dynamic model routes**, discovered from DSH and written to `.dsh/pstack-models.json` for one project or `~/.dsh/pstack-models.json` for every workspace. pstack passes a route per role, or inherits the session route when you have not configured one.
 - **Two role briefs** for delegates: `agents/poteto-agent.md` and `agents/comment-sicko.md`.
 - **Bilingual project docs**. The ported skills, playbooks, and the upstream guide stay in English.
@@ -52,6 +53,7 @@ The package is not published yet; this command will start working once it is.
 /setup-pstack                          configure role routes and reasoning budget
 /poteto-mode fix the flaky test in src/queue.test.ts. repro first, then fix and verify.
 /pstack-mode on                        keep poteto-mode on for every turn in this session
+/pstack-profile small                  use the `small` profile for this session only
 /poteto-help                           ask which skill or playbook fits
 ```
 
@@ -94,6 +96,7 @@ With model selection off, only the session's current route is available. Setup t
 | --- | --- |
 | `/poteto-mode <task>` | Run one task under a playbook |
 | `/pstack-mode on\|off\|status` | Sticky mode for the session, durable across resume and fork |
+| `/pstack-profile <profile>\|off\|status` | Use one model-route profile for this session only, durable across resume and fork |
 | `/setup-pstack` | Discover routes and write `.dsh/pstack-models.json` or the user-wide file |
 | `/poteto-help` | Route a question to the right skill, playbook, or guide page |
 | `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/deslop`, `/unslop`, ... | The individual skills; see [`skills/`](skills/) |
