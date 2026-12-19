@@ -29,7 +29,7 @@ Preconditions:
 
 - The branch is built and installed in a disposable run. Use `node "$VERIFY" launch --run composer-capsule` and require `node "$VERIFY" doctor --run composer-capsule` to exit `0`.
 - Open a session composer. The helper's launch baseline lands on the home composer.
-- Seed `<workspaceDir>/.dsh/pstack-models.json` with version 2, `activeProfile: "large"`, and profiles `large` and `small`. `<workspaceDir>` is the `workspaceDir` field from the launch output.
+- The baseline requires no project or user route file. `<workspaceDir>` is the `workspaceDir` field from the launch output. The Drive `Seed profiles` step defines the seeded route file at `<workspaceDir>/.dsh/pstack-models.json`.
 - No provider credential is needed for command rows. Do not sign in or add a key.
 
 Drive:
