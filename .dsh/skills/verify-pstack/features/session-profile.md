@@ -75,8 +75,8 @@ Preconditions:
 ## Gotchas
 
 - DSH records the command argument with a leading space, for example `args` for `/pstack-profile small` is not the bare word. Compare `args` after a trim.
-- The pick is a name. DSH resolves it against the route file at render time, not at pick time. A `status` after the file dropped the profile still reports the pick. The skill load and the reminder fall back to the active profile and add the stale line.
-- The pick does not survive into a new session. Resume and fork keep it, because the state is the `command/run` event. The observed run did not drive resume or fork.
+- The pick stores a trimmed name. The command validates the name against the route file at pick time, and each skill load and reminder resolves the stored name against the file again at render time. A `status` after the file dropped the profile still reports the pick. The skill load and the reminder fall back to the active profile and add the stale line.
+- The pick does not survive into a new session. Resume and fork keep it, because the state folds the logged `pstack-profile` `command/run` and matching `command/done` events with kind `success`. The observed run did not drive resume or fork.
 - A spawned subagent (`subagent`) has its own session without the pick and falls back to the file. A forked subagent (`subagent_fork`) inherits the parent's events only through the last completed turn, so a pick made after that turn does not reach it. A user session fork keeps the pick. Write the chosen profile's routes into the kickoff brief when a subagent must use them.
 - A plugin command such as `/pstack-profile` does not start a model turn. Drive the header with `/how`. Drive the reminder with `/pstack-mode on` and then `/how`.
 - `MISSING_CREDENTIAL` after a `/how` turn is `precondition-blocked`. DSH records the skill load and the reminder before the provider call fails. Do not add a key.
