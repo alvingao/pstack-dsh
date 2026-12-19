@@ -10,30 +10,25 @@ import { withEnv } from './helpers/env.js'
 
 let commandSeq = 0
 
-/** The `command/run` DSH logs before a command handler runs. */
 function commandRun(name, args) {
   commandSeq += 1
   return { type: 'command/run', data: { commandId: `cmd-${commandSeq}`, name, args, source: { kind: 'user' } } }
 }
 
-/** The `command/done` DSH logs with the handler's `kind` after it settles. */
 function commandDone(run, kind) {
   return { type: 'command/done', data: { commandId: run.data.commandId, kind } }
 }
 
-/** One settled command as DSH logs it: the run, then its done. */
 function command(name, args, kind = 'success') {
   const run = commandRun(name, args)
   return [run, commandDone(run, kind)]
 }
 
 const pick = (args, kind) => command('pstack-profile', args, kind)
-/** A pick whose handler has not settled yet, so DSH has not logged its `command/done`. */
 const pendingPick = args => commandRun('pstack-profile', args)
 const mode = args => command('pstack-mode', args)
 const other = { type: 'user/message', data: {} }
 
-/** `seq` and `eventAt` serve `readModeState`; `readEvents` serves `readSessionProfile`. */
 function sessionWith(events) {
   const log = events.flat()
   return {
