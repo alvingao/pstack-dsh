@@ -213,7 +213,13 @@ function webHarness(overrides = {}) {
         scoped.get = overrides.get ?? (() => undefined)
       }
       const result = callback(scoped)
-      if (deps.includes('webServer')) state.webDisposer = result
+      if (deps.includes('webServer')) {
+        const previous = state.webDisposer
+        state.webDisposer = () => {
+          if (previous !== undefined) previous()
+          if (typeof result === 'function') result()
+        }
+      }
       return result
     },
     commands: { register() {} },
@@ -232,8 +238,9 @@ test('apply mounts the models settings API when a web server exists', async t =>
     rmSync(project, { recursive: true, force: true })
   })
   mkdirSync(join(project, '.dsh'))
-  assert.equal(state.routes.length, 1)
-  const route = state.routes[0]
+  assert.equal(state.routes.length, 2)
+  const route = state.routes.find(entry => entry.path === '/pstack/api/models')
+  assert.ok(route)
   assert.equal(route.kind, 'exact')
   assert.equal(route.path, '/pstack/api/models')
   assert.equal(typeof state.webDisposer, 'function')
@@ -299,6 +306,65 @@ test('apply skips the models settings API when no web server exists', () => {
   assert.equal(state.webResult, undefined)
 })
 
+test('apply mounts the session-options API beside the models API', async t => {
+  const state = webHarness()
+  const home = mkdtempSync(join(tmpdir(), 'pstack-options-home-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const route = state.routes.find(entry => entry.path === '/pstack/api/session-options')
+  assert.ok(route)
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    const read = await callRoute(route, { method: 'GET', url: '/pstack/api/session-options' })
+    assert.equal(read.status, 200)
+    assert.equal(read.headers['content-type'], 'application/json')
+    assert.equal(read.headers['cache-control'], 'no-store')
+    assert.equal(read.json.path, join(home, '.dsh', 'pstack-models.json'))
+    assert.equal(read.json.exists, false)
+    assert.equal(read.json.readable, false)
+    assert.equal(read.json.error, null)
+    assert.equal(read.json.activeProfile, null)
+    assert.deepEqual(read.json.profiles, [])
+    const rejected = await callRoute(route, { method: 'PUT', url: '/pstack/api/session-options' })
+    assert.equal(rejected.status, 405)
+    assert.equal(rejected.json.error.code, 'METHOD_NOT_ALLOWED')
+  })
+  state.webDisposer()
+  assert.equal(state.routes.length, 0)
+})
+
+test('apply registers the pstack projection through optional sessionProjections and binds its cleanup', () => {
+  let definition
+  let disposed = 0
+  let returned
+  apply({
+    skills: { registerProvider() {} },
+    inject(deps, callback) {
+      if (deps.includes('sessionProjections')) {
+        returned = callback({
+          sessionProjections: {
+            register(value) {
+              definition = value
+              return () => { disposed += 1 }
+            },
+          },
+        })
+        return returned
+      }
+      if (deps.includes('commands')) return callback({ commands: { register() {} } })
+      return undefined
+    },
+    commands: { register() {} },
+    on() {},
+    get() { return undefined },
+    logger: { warn() {} },
+  })
+  assert.equal(definition.key, 'pstack')
+  assert.equal(definition.stateVersion, 1)
+  assert.deepEqual(definition.wire.view(definition.init()), { mode: 'off', pickedProfile: null })
+  assert.equal(typeof returned, 'function')
+  returned()
+  assert.equal(disposed, 1)
+})
+
 test('the models API answers the session catalog from the agent registry', async t => {
   const agents = {
     get(id) {
@@ -319,7 +385,7 @@ test('the models API answers the session catalog from the agent registry', async
   const state = webHarness({ get: name => (name === 'agents' ? agents : name === 'llm' ? llm : undefined) })
   const home = mkdtempSync(join(tmpdir(), 'pstack-session-home-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
-  const route = state.routes[0]
+  const route = state.routes.find(entry => entry.path === '/pstack/api/models')
   assert.equal(route.path, '/pstack/api/models')
 
   await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {

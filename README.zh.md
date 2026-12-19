@@ -22,6 +22,7 @@ pstack 由 **Lauren Tan（[poteto](https://x.com/poteto)）** 创建和维护，
 - **61 个技能**：`/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/deslop`、`/unslop`、`/technical-writing` 等工作流技能，24 个 `principle-*` 原则技能，以及验证、形式化验证、statechart、评审类技能。
 - **`/pstack-mode on|off|status`**：按会话保持的粘性模式，替代 Cursor Custom Modes。每轮不会重复注入完整技能，只附一条简短提醒。
 - **`/pstack-profile <profile>|off|status`**：只为当前会话选用一个模型路由 profile。文件里的 `activeProfile` 不变，其他会话和新会话照旧使用它。
+- **输入框胶囊**：每个会话输入框里都有一个连体的 `pstack` 控件。左半段切换模式，右半段只为本会话选择 profile。它发送同样的 `/pstack-mode` 与 `/pstack-profile` 命令，不写路由文件。没有可用 profile 时显示 **未配置**，并提示运行 `/setup-pstack` 或在 Configure 页面创建。命令可以作为普通 Chat 行出现。
 - **动态模型路由**：通过 DSH 发现可用路由，写入项目内的 `.dsh/pstack-models.json` 或用户级的 `~/.dsh/pstack-models.json`；每个角色可以指定路由，未配置时继承当前会话路线。
 - **两个委派角色说明**：`agents/poteto-agent.md` 和 `agents/comment-sicko.md`。
 - **中英双语文档**。移植后的技能、playbook 和上游指南保持英文。
@@ -108,9 +109,11 @@ index.js                 DSH 插件入口：技能提供者 + /pstack-mode + 模
 lib/skills.js            技能发现与 frontmatter 解析
 lib/routes.js            角色路由文件的读取与渲染
 lib/mode.js              粘性模式状态、命令、每轮提醒
+lib/session-state.js     模式/profile 共享折叠与 pstack 会话投影
 lib/models.js            profile 文件格式：解析、校验、写入
 lib/models-api.js        /pstack/api/models 的纯 JSON 处理器
-client.js                Plugins → pstack Configure 页面（Web 客户端）
+lib/session-options-api.js  /pstack/api/session-options 的只读 JSON 处理器
+client.js                Plugins → pstack Configure 页面与输入框胶囊（Web 客户端）
 cordis.patch.yml         bundle 补丁行
 skills/                  61 个内置技能（英文）
 agents/                  委派角色说明（英文）

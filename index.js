@@ -7,7 +7,8 @@
  * routes, so a skill invoked with `/name` or through DSH's `skill` tool works
  * without the reader having to remember Cursor's vocabulary. When a web
  * server is present, it also serves the `/pstack/api/models` JSON API behind
- * the Plugins → pstack Configure page.
+ * the Plugins → pstack Configure page and the read-only
+ * `/pstack/api/session-options` API for the composer capsule.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -19,6 +20,8 @@ import { MODELS_API_PATH, handleModelsApi } from './lib/models-api.js'
 import { authorizedCatalog, optionalService, readConfig, writeConfig } from './lib/models.js'
 import { renderRoutes, routesFile, workspaceRoutesFile } from './lib/routes.js'
 import { installMode, readSessionProfile } from './lib/mode.js'
+import { SESSION_OPTIONS_API_PATH, handleSessionOptionsApi } from './lib/session-options-api.js'
+import { pstackProjectionDefinition } from './lib/session-state.js'
 import { installWorktreeGuard } from './lib/worktree-guard.js'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -184,9 +187,49 @@ function installModelsApi(ctx) {
   })
 }
 
+function installSessionOptionsApi(ctx) {
+  ctx.inject(['webServer'], scoped => {
+    const webServer = scoped?.webServer
+    if (webServer === undefined || typeof webServer.register !== 'function') return undefined
+    const route = {
+      kind: 'exact',
+      path: SESSION_OPTIONS_API_PATH,
+      handler: (req, res) => {
+        try {
+          const result = handleSessionOptionsApi({ method: req.method, url: req.url }, { routesFile, readConfig })
+          sendJson(res, result.status, result.body)
+        } catch (error) {
+          sendJson(res, 500, { error: { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) } })
+        }
+      },
+    }
+    const dispose = webServer.register(route)
+    return () => {
+      dispose()
+    }
+  })
+}
+
+function installPstackProjection(ctx) {
+  ctx.inject(['sessionProjections'], scoped => {
+    const projections = scoped?.sessionProjections
+    if (typeof projections?.register !== 'function') return undefined
+    const registration = projections.register(pstackProjectionDefinition)
+    if (typeof registration === 'function') return registration
+    if (registration !== null && typeof registration === 'object' && typeof registration.then === 'function') {
+      return registration.then(handle => () => {
+        if (typeof handle?.dispose === 'function') return handle.dispose()
+        return undefined
+      })
+    }
+    return undefined
+  })
+}
+
 /**
  * Mount the pstack skill provider, the sticky mode toggle, the session profile
- * command, and the models API.
+ * command, the models API, the session-options API, and the optional `pstack`
+ * session projection.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
@@ -200,4 +243,6 @@ export function apply(ctx) {
   installMode(ctx, { root, routes: async (cwd, session) => renderRoutes(routesFile(cwd), await readSessionProfile(session)) })
   installWorktreeGuard(ctx)
   installModelsApi(ctx)
+  installSessionOptionsApi(ctx)
+  installPstackProjection(ctx)
 }

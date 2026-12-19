@@ -62,7 +62,11 @@ function loadClient() {
   assert.equal(definition.id, '@tanyun/pstack-dsh')
   assert.equal(typeof definition.factory, 'function')
   const module = definition.factory(require)
-  assert.deepEqual(Array.from(module.inject), ['slots', 'locale'], 'locale is a hard dependency: cordis refuses an undeclared service')
+  assert.deepEqual(
+    Array.from(module.inject),
+    ['slots', 'locale', 'remote', 'remote.commands'],
+    'the client needs slots, locale, and the commands remote',
+  )
   assert.equal(typeof module.apply, 'function')
   return { definition, module, requires, React }
 }
@@ -89,7 +93,7 @@ function applyClient(module) {
     slots: {
       inject(owner, install) {
         assert.ok(
-          ['plugins.row.config', 'settings.section', 'settings.section.icon'].includes(owner),
+          ['plugins.row.config', 'settings.section', 'settings.section.icon', 'conversation.input.left'].includes(owner),
           `unexpected slot owner: ${owner}`,
         )
         install()
@@ -114,12 +118,12 @@ function findElements(node, predicate, found = []) {
   return found
 }
 
-test('registers the models page, the settings section, and its nav icon', () => {
+test('registers the models page, the settings section, its nav icon, and the composer capsule', () => {
   const { module, requires } = loadClient()
   const { registrations, localeCalls, effects, registeredDicts } = applyClient(module)
   assert.equal(effects.length, 1)
   assert.deepEqual(localeCalls.map(call => call.ns), ['pstack.models'])
-  assert.equal(registrations.length, 3)
+  assert.equal(registrations.length, 4)
   assert.deepEqual(plain(registrations[0].options), {
     name: 'plugins.row.config',
     key: '@tanyun/pstack-dsh#pstack-dsh',
@@ -138,6 +142,13 @@ test('registers the models page, the settings section, and its nav icon', () => 
   assert.equal(registrations[2].options.name, 'settings.section.icon')
   assert.equal(registrations[2].options.id, 'pstack-models', 'the nav icon shares the section id')
   assert.equal(typeof registrations[2].component, 'function')
+  assert.deepEqual(plain(registrations[3].options), {
+    name: 'conversation.input.left',
+    id: 'pstack-capsule',
+    order: 100,
+    locale: 'pstack.models',
+  })
+  assert.equal(typeof registrations[3].component, 'function')
   assert.deepEqual(requires, ['react'], 'the factory must only require react')
   assert.doesNotMatch(source, /@deepseek-ai\//, 'no Harness Client package imports')
 })

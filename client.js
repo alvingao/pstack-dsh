@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useMemo, useCallback, useRef } = React
 
     const API_BASE = '/pstack/api/models'
+    const SESSION_OPTIONS_API = '/pstack/api/session-options'
     const INHERIT = 'inherit-parent'
 
     const ROLE_ORDER = [
@@ -56,6 +57,8 @@ window.__ModuleLoader__.load({
     const NO_ACTIVE_PROFILE = '\u0000no-active-profile'
     const DRAFT_STORAGE_PREFIX = '@tanyun/pstack-dsh#models-draft:'
     const DRAFT_STORAGE_VERSION = 1
+    const CAPSULE_FOLLOW = '\u0000follow-file-default'
+    const CAPSULE_MISSING = '\u0000missing-profile'
 
     function clone(value) {
       return value === undefined ? undefined : JSON.parse(JSON.stringify(value))
@@ -752,6 +755,22 @@ window.__ModuleLoader__.load({
       rolesSectionHint: 'Panel roles list every seat (up to 3) · select a role to edit',
       seatCount: 'seats',
       restoreButton: 'Restore',
+      capsuleModeLabel: 'pstack mode',
+      capsuleModeOnTitle: 'pstack mode is on — turn off (/pstack-mode off)',
+      capsuleModeOffTitle: 'pstack mode is off — turn on (/pstack-mode on)',
+      capsuleProfileLabel: 'Session pstack profile',
+      capsuleFollowProfile: 'Follow file default ({profile})',
+      capsuleFollowNoActive: 'Follow file default (no active profile)',
+      capsuleMissingUsing: '{profile} (missing; using {active})',
+      capsuleMissingNoActive: '{profile} (missing; no active profile)',
+      capsuleThisSession: 'this session',
+      capsuleNotConfigured: 'Not configured',
+      capsuleUnavailable: 'Unavailable',
+      capsuleHelpNotConfigured: 'No pstack profile is available. Run /setup-pstack or create one on the pstack Configure page under Plugins.',
+      capsuleHelpUnavailable: 'Could not read the pstack profile options. {error}',
+      capsuleLoading: 'Loading…',
+      capsuleSendFailed: 'Command not sent: {error}',
+      capsuleCommandNoRow: 'The command did not run.',
     }
 
     const zh = {
@@ -853,6 +872,22 @@ window.__ModuleLoader__.load({
       rolesSectionHint: '面板角色列出全部席位（最多 3 席）· 点按角色行展开编辑',
       seatCount: '席',
       restoreButton: '还原',
+      capsuleModeLabel: 'pstack 模式',
+      capsuleModeOnTitle: 'pstack 模式已开启 — 关闭（/pstack-mode off）',
+      capsuleModeOffTitle: 'pstack 模式已关闭 — 开启（/pstack-mode on）',
+      capsuleProfileLabel: '本会话 pstack 预设',
+      capsuleFollowProfile: '跟随文件默认（{profile}）',
+      capsuleFollowNoActive: '跟随文件默认（无生效预设）',
+      capsuleMissingUsing: '{profile}（缺失；使用 {active}）',
+      capsuleMissingNoActive: '{profile}（缺失；无生效预设）',
+      capsuleThisSession: '仅本会话',
+      capsuleNotConfigured: '未配置',
+      capsuleUnavailable: '不可用',
+      capsuleHelpNotConfigured: '没有可用的 pstack 预设。请运行 /setup-pstack，或在「插件」的 pstack 配置页面创建一个。',
+      capsuleHelpUnavailable: '无法读取 pstack 预设选项。{error}',
+      capsuleLoading: '正在加载…',
+      capsuleSendFailed: '命令未发送：{error}',
+      capsuleCommandNoRow: '命令未执行。',
     }
 
     const CSS = `
@@ -1037,6 +1072,383 @@ window.__ModuleLoader__.load({
   .pstack-models-selectProvider,.pstack-models-selectModel,.pstack-models-selectEffort{flex-basis:100%;max-width:none;}
 }
 `
+
+    const CAPSULE_CSS = `
+.pstack-capsule{position:relative;display:inline-flex;align-items:stretch;height:28px;max-width:100%;min-width:0;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px;font-weight:500;overflow:visible;}
+.pstack-capsule-mode{display:inline-flex;align-items:center;gap:5px;height:100%;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm) 0 0 var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-weight:500;white-space:nowrap;cursor:pointer;}
+.pstack-capsule-mode[aria-pressed='true']{background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);}
+.pstack-capsule-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-tertiary);}
+.pstack-capsule-mode[aria-pressed='true'] .pstack-capsule-dot{background:var(--dsw-alias-state-business-primary);}
+.pstack-capsule-mode:focus-visible,.pstack-capsule-select:focus-visible,.pstack-capsule-hint:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;}
+.pstack-capsule-mode:disabled,.pstack-capsule-select:disabled,.pstack-capsule-hint:disabled{opacity:0.5;cursor:default;}
+.pstack-capsule-profile{display:inline-flex;align-items:center;gap:5px;min-width:0;flex:0 1 auto;padding:0 5px 0 6px;border-left:0.5px solid var(--dsw-alias-border-l2);}
+.pstack-capsule-selectWrap{position:relative;display:inline-flex;align-items:center;min-width:0;flex:0 1 auto;}
+.pstack-capsule-selectWrap::after{content:'';position:absolute;right:2px;top:50%;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--dsw-alias-label-tertiary);transform:translateY(-50%);pointer-events:none;}
+.pstack-capsule-select{appearance:none;-webkit-appearance:none;min-width:0;max-width:150px;height:100%;margin:0;padding:0 14px 0 2px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;}
+.pstack-capsule-tag{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary);font-size:10px;line-height:16px;font-weight:500;white-space:nowrap;}
+.pstack-capsule-hintWrap{position:relative;display:inline-flex;align-items:center;border-left:0.5px solid var(--dsw-alias-border-l2);}
+.pstack-capsule-hint{display:inline-flex;align-items:center;height:100%;padding:0 8px;border:0;border-radius:0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-weight:500;white-space:nowrap;cursor:pointer;}
+.pstack-capsule-hint[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}
+.pstack-capsule-placeholder{display:inline-flex;align-items:center;padding:0 8px;border-left:0.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-weight:400;white-space:nowrap;}
+.pstack-capsule-help{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;width:max-content;max-width:min(280px,70vw);padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-4);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;font-weight:400;white-space:normal;box-shadow:var(--dsw-elevation-soft);}
+.pstack-capsule-error{border-color:var(--dsw-alias-state-error-primary);}
+.pstack-capsule-live{display:inline-flex;align-items:center;max-width:160px;min-width:0;padding:0 7px 0 5px;border-left:0.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-state-error-primary);font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.pstack-capsule-srOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+@media (hover:hover){
+  .pstack-capsule-mode:not(:disabled):hover,.pstack-capsule-hint:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);}
+  .pstack-capsule-mode[aria-pressed='true']:not(:disabled):hover{background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary),var(--dsw-alias-state-business-primary) 6%);color:var(--dsw-alias-state-business-primary);}
+  .pstack-capsule-profile:has(.pstack-capsule-select:not(:disabled):hover){background:var(--dsw-alias-interactive-bg-hover);}
+}
+`
+
+    let capsuleInstanceSeq = 0
+
+    function formatTemplate(template, values) {
+      return String(template).replace(/\{(\w+)\}/g, (match, key) => (
+        Object.hasOwn(values, key) ? String(values[key]) : match
+      ))
+    }
+
+    function errorMessage(error) {
+      if (error && typeof error.message === 'string' && error.message !== '') return error.message
+      return String(error)
+    }
+
+    function normalizeSessionOptions(payload) {
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('invalid session options response')
+      }
+      if (!Array.isArray(payload.profiles) || payload.profiles.some(name => typeof name !== 'string')) {
+        throw new Error('invalid session options profiles')
+      }
+      if (payload.activeProfile !== undefined && payload.activeProfile !== null && typeof payload.activeProfile !== 'string') {
+        throw new Error('invalid session options activeProfile')
+      }
+      if (payload.error !== undefined && payload.error !== null && typeof payload.error !== 'string') {
+        throw new Error('invalid session options error')
+      }
+      if (payload.path !== undefined && typeof payload.path !== 'string') {
+        throw new Error('invalid session options path')
+      }
+      return {
+        path: typeof payload.path === 'string' ? payload.path : '',
+        exists: payload.exists === true,
+        readable: payload.readable === true,
+        error: typeof payload.error === 'string' ? payload.error : null,
+        activeProfile: typeof payload.activeProfile === 'string' ? payload.activeProfile : null,
+        profiles: payload.profiles.slice(),
+      }
+    }
+
+    function capsuleProfileModel(options, pickedProfile, t) {
+      const active = options.activeProfile
+      const picked = typeof pickedProfile === 'string' ? pickedProfile : null
+      const override = picked !== null
+      const missing = override && !options.profiles.includes(picked)
+      const followLabel = active === null
+        ? t('capsuleFollowNoActive')
+        : formatTemplate(t('capsuleFollowProfile'), { profile: active })
+      const choices = [{ value: CAPSULE_FOLLOW, label: followLabel, disabled: false }]
+      if (missing) {
+        const label = active === null
+          ? formatTemplate(t('capsuleMissingNoActive'), { profile: picked })
+          : formatTemplate(t('capsuleMissingUsing'), { profile: picked, active })
+        choices.push({ value: CAPSULE_MISSING, label, disabled: true })
+      }
+      for (const name of options.profiles) {
+        choices.push({ value: name, label: name, disabled: false })
+      }
+      const selected = !override ? CAPSULE_FOLLOW : missing ? CAPSULE_MISSING : picked
+      const current = choices.find(choice => choice.value === selected)
+      return {
+        override,
+        missing,
+        choices,
+        selected,
+        selectedLabel: current === undefined ? selected : current.label,
+      }
+    }
+
+    function PstackCapsuleComponent(props) {
+      const { t, sessionId, useProjection, useSessions, executeCommand } = props
+      const projection = typeof useProjection === 'function' ? useProjection('pstack') : undefined
+      const cwd = typeof useSessions === 'function'
+        ? useSessions(state => sessionId === undefined ? undefined : state?.byId?.[sessionId]?.cwd)
+        : undefined
+      const [options, setOptions] = useState(null)
+      const [optionsError, setOptionsError] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [commandError, setCommandError] = useState(null)
+      const [helpHover, setHelpHover] = useState(false)
+      const [helpFocus, setHelpFocus] = useState(false)
+      const [helpPinned, setHelpPinned] = useState(false)
+      const aliveRef = useRef(true)
+      const sessionRef = useRef(sessionId)
+      const cwdRef = useRef(cwd)
+      const requestRef = useRef(0)
+      const busyRef = useRef(false)
+      const errorTimerRef = useRef(null)
+      const helpIdRef = useRef(null)
+      if (helpIdRef.current === null) {
+        capsuleInstanceSeq += 1
+        helpIdRef.current = `pstack-capsule-help-${capsuleInstanceSeq}`
+      }
+      sessionRef.current = sessionId
+      cwdRef.current = cwd
+      const visible = projection !== undefined && projection !== null
+      const mode = visible && projection.mode === 'on' ? 'on' : 'off'
+      const pickedProfile = visible && typeof projection.pickedProfile === 'string' ? projection.pickedProfile : null
+
+      function clearErrorTimer() {
+        if (errorTimerRef.current !== null) {
+          clearTimeout(errorTimerRef.current)
+          errorTimerRef.current = null
+        }
+      }
+
+      function reportCommandError(message) {
+        setCommandError(message)
+        clearErrorTimer()
+        errorTimerRef.current = setTimeout(() => {
+          errorTimerRef.current = null
+          if (aliveRef.current) setCommandError(null)
+        }, 6000)
+      }
+
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          requestRef.current += 1
+          if (errorTimerRef.current !== null) {
+            clearTimeout(errorTimerRef.current)
+            errorTimerRef.current = null
+          }
+        }
+      }, [])
+
+      useEffect(() => {
+        busyRef.current = false
+        setBusy(false)
+        setCommandError(null)
+        setHelpHover(false)
+        setHelpFocus(false)
+        setHelpPinned(false)
+        if (errorTimerRef.current !== null) {
+          clearTimeout(errorTimerRef.current)
+          errorTimerRef.current = null
+        }
+      }, [sessionId])
+
+      function loadOptions() {
+        if (!aliveRef.current) return
+        const seq = requestRef.current + 1
+        requestRef.current = seq
+        const sessionAt = sessionRef.current
+        const cwdAt = cwdRef.current
+        const query = typeof cwdAt === 'string' && cwdAt !== '' ? `?cwd=${encodeURIComponent(cwdAt)}` : ''
+        const isCurrent = () => aliveRef.current
+          && seq === requestRef.current
+          && sessionRef.current === sessionAt
+          && cwdRef.current === cwdAt
+        let pending
+        try {
+          pending = fetch(`${SESSION_OPTIONS_API}${query}`, { cache: 'no-store' })
+        } catch (error) {
+          setOptionsError(errorMessage(error))
+          return
+        }
+        Promise.resolve(pending).then(async response => {
+          if (!isCurrent()) return
+          if (!response || response.ok !== true) {
+            let detail = ''
+            if (response && typeof response.json === 'function') {
+              try {
+                const body = await response.json()
+                if (body && typeof body === 'object' && body.error && typeof body.error.message === 'string') {
+                  detail = body.error.message
+                }
+              } catch {
+                // Keep the HTTP status when the error body is unreadable.
+              }
+            }
+            if (!isCurrent()) return
+            const status = response && typeof response.status === 'number' ? `HTTP ${response.status}` : ''
+            throw new Error(detail || status || 'Request failed')
+          }
+          const payload = await response.json()
+          if (!isCurrent()) return
+          const next = normalizeSessionOptions(payload)
+          setOptions(next)
+          setOptionsError(null)
+        }).catch(error => {
+          if (!isCurrent()) return
+          setOptionsError(errorMessage(error))
+        })
+      }
+
+      useEffect(() => {
+        if (!visible) return undefined
+        setOptions(null)
+        setOptionsError(null)
+        loadOptions()
+        const onFocus = () => { loadOptions() }
+        const canListen = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        if (canListen) window.addEventListener('focus', onFocus)
+        return () => {
+          if (canListen) window.removeEventListener('focus', onFocus)
+          requestRef.current += 1
+        }
+      }, [cwd, sessionId, visible])
+
+      async function dispatchCommand(line) {
+        if (busyRef.current) return
+        const sessionAt = sessionRef.current
+        busyRef.current = true
+        setBusy(true)
+        clearErrorTimer()
+        setCommandError(null)
+        try {
+          if (typeof executeCommand !== 'function') throw new Error('command dispatcher unavailable')
+          const result = await executeCommand(line)
+          if (!aliveRef.current || sessionRef.current !== sessionAt) return
+          if (!result || typeof result !== 'object' || result.ok !== true) {
+            const failure = result && typeof result === 'object' ? result.error : undefined
+            const message = failure && typeof failure.message === 'string' && failure.message !== ''
+              ? failure.message
+              : failure && typeof failure.code === 'string' && failure.code !== ''
+                ? failure.code
+                : 'command failed'
+            reportCommandError(message)
+            return
+          }
+          if (result.value === undefined || result.value === null) {
+            reportCommandError(t('capsuleCommandNoRow'))
+            return
+          }
+          const outcome = result.value.result
+          if (outcome && (outcome.kind === 'success' || outcome.kind === 'error')) {
+            loadOptions()
+            return
+          }
+          reportCommandError(t('capsuleCommandNoRow'))
+        } catch (error) {
+          if (!aliveRef.current || sessionRef.current !== sessionAt) return
+          reportCommandError(errorMessage(error))
+        } finally {
+          if (aliveRef.current && sessionRef.current === sessionAt) {
+            busyRef.current = false
+            setBusy(false)
+          }
+        }
+      }
+
+      if (!visible) return null
+
+      const helpId = helpIdRef.current
+
+      function renderHint(labelKey, helpText) {
+        const shown = helpHover || helpFocus || helpPinned
+        return h('span', { className: 'pstack-capsule-hintWrap' },
+          h('button', {
+            type: 'button',
+            className: 'pstack-capsule-hint',
+            title: helpText,
+            disabled: busy,
+            'aria-describedby': shown ? helpId : undefined,
+            'aria-expanded': shown,
+            onMouseEnter: () => setHelpHover(true),
+            onMouseLeave: () => setHelpHover(false),
+            onFocus: () => { setHelpFocus(true); loadOptions() },
+            onBlur: () => setHelpFocus(false),
+            onClick: () => { setHelpPinned(value => !value); loadOptions() },
+          }, t(labelKey)),
+          shown
+            ? h('span', { id: helpId, className: 'pstack-capsule-help', role: 'tooltip' }, helpText)
+            : null)
+      }
+
+      let right
+      if (optionsError !== null) {
+        const helpText = formatTemplate(t('capsuleHelpUnavailable'), { error: optionsError })
+        right = renderHint('capsuleUnavailable', helpText)
+      } else if (options === null) {
+        right = h('span', { className: 'pstack-capsule-placeholder' }, t('capsuleLoading'))
+      } else if (options.profiles.length === 0) {
+        right = renderHint('capsuleNotConfigured', t('capsuleHelpNotConfigured'))
+      } else {
+        const model = capsuleProfileModel(options, pickedProfile, t)
+        right = h('span', { className: 'pstack-capsule-profile' },
+          h('span', { className: 'pstack-capsule-selectWrap' },
+            h('select', {
+              className: 'pstack-capsule-select',
+              'aria-label': t('capsuleProfileLabel'),
+              value: model.selected,
+              title: model.selectedLabel,
+              disabled: busy,
+              onFocus: () => { loadOptions() },
+              onPointerDown: () => { loadOptions() },
+              onChange: event => {
+                const value = event?.target?.value
+                if (value === CAPSULE_FOLLOW) void dispatchCommand('/pstack-profile off')
+                else if (value === undefined || value === CAPSULE_MISSING) return
+                else void dispatchCommand(`/pstack-profile ${value}`)
+              },
+            }, model.choices.map(choice => h('option', {
+              key: choice.value,
+              value: choice.value,
+              disabled: choice.disabled,
+              title: choice.label,
+            }, choice.label)))),
+          model.override
+            ? h('span', { className: 'pstack-capsule-tag', title: t('capsuleThisSession') }, t('capsuleThisSession'))
+            : null)
+      }
+
+      const rootClass = commandError === null ? 'pstack-capsule' : 'pstack-capsule pstack-capsule-error'
+      const liveText = commandError === null
+        ? ''
+        : formatTemplate(t('capsuleSendFailed'), { error: commandError })
+      return h('span', {
+        className: rootClass,
+        title: commandError ?? undefined,
+        'data-error': commandError === null ? undefined : 'true',
+      },
+        h('style', null, CAPSULE_CSS),
+        h('button', {
+          type: 'button',
+          className: 'pstack-capsule-mode',
+          'aria-label': t('capsuleModeLabel'),
+          'aria-pressed': mode === 'on',
+          title: mode === 'on' ? t('capsuleModeOnTitle') : t('capsuleModeOffTitle'),
+          disabled: busy,
+          onMouseDown: event => {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault()
+          },
+          onClick: () => {
+            void dispatchCommand(mode === 'on' ? '/pstack-mode off' : '/pstack-mode on')
+          },
+        },
+          h('span', { className: 'pstack-capsule-dot', 'aria-hidden': true }),
+          h('span', { className: 'pstack-capsule-word' }, 'pstack')),
+        right,
+        h('span', {
+          className: commandError === null ? 'pstack-capsule-srOnly' : 'pstack-capsule-live',
+          role: 'status',
+          'aria-live': 'polite',
+          title: commandError ?? undefined,
+        }, liveText))
+    }
+
+    function createPstackCapsule(dispatch) {
+      return function PstackCapsule(props) {
+        const override = props.executeCommand
+        const executeCommand = typeof override === 'function'
+          ? override
+          : line => dispatch(props.sessionId, line)
+        return h(PstackCapsuleComponent, { ...props, executeCommand })
+      }
+    }
 
     /** The session summary the main view retains, or null; the host's global seat reports it, cwd included. */
     function selectMainViewSession(state) {
@@ -2113,7 +2525,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'remote', 'remote.commands'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register('pstack.models', { en, zh }))
         ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
@@ -2134,6 +2546,12 @@ window.__ModuleLoader__.load({
           id: 'pstack-models',
           locale: 'pstack.models',
         }, SettingsSectionIcon))
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
+          id: 'pstack-capsule',
+          order: 100,
+          locale: 'pstack.models',
+        }, createPstackCapsule((sessionId, line) => ctx.remote.commands.execute(sessionId, line, []))))
       },
       helpers: {
         ROLE_ORDER,
