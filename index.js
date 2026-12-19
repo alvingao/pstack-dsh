@@ -7,8 +7,7 @@
  * routes, so a skill invoked with `/name` or through DSH's `skill` tool works
  * without the reader having to remember Cursor's vocabulary. When a web
  * server is present, it also serves the `/pstack/api/models` JSON API behind
- * the Plugins → pstack Configure page and the read-only
- * `/pstack/api/session-options` API for the composer capsule.
+ * the Plugins → pstack Configure page.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -228,8 +227,7 @@ function installPstackProjection(ctx) {
 
 /**
  * Mount the pstack skill provider, the sticky mode toggle, the session profile
- * command, the models API, the session-options API, and the optional `pstack`
- * session projection.
+ * command, and the models API.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
