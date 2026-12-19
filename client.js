@@ -522,7 +522,8 @@ window.__ModuleLoader__.load({
         const candidate = withSwitchedProfile(this.base, name)
         const issues = collectIssues(candidate, catalog)
         if (!Object.hasOwn(this.base.profiles ?? {}, name)
-          || issues.byProfile.size > 0 || issues.hasBlankName || issues.reservedNames.length > 0) {
+          || issues.byProfile.size > 0 || issues.hasBlankName || issues.reservedNames.length > 0
+          || issues.paddedNames.length > 0) {
           this.updateDraft(withSwitchedProfile(this.draft, name))
           return Promise.resolve(true)
         }

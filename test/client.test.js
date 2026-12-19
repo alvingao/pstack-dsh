@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
+import { apply } from '../index.js'
 import { handleModelsApi } from '../lib/models-api.js'
-import { PROFILE_KEYWORDS, ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, validateConfig, writeConfig } from '../lib/models.js'
-import { parseProfileArgument } from '../lib/mode.js'
+import { ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, validateConfig, writeConfig } from '../lib/models.js'
 import { routesFile } from '../lib/routes.js'
 import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage, FakeNode } from './helpers/models-page.js'
 import { withEnv } from './helpers/env.js'
@@ -255,10 +255,9 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   assert.ok(dicts.zh.nameReserved.length > 0, 'zh carries nameReserved')
 })
 
-test('the server and the client refuse the same profile names, and the command reaches every name they accept', () => {
+test('the server, the client, and the command give the same answer for every profile name', async t => {
   const { module } = loadClient()
   const { profileNameIssue } = module.helpers
-  const keywords = Object.values(PROFILE_KEYWORDS)
   const table = [
     ['', false], [' ', false], ['\t', false],
     ['off', false], ['status', false], ['off ', false], [' off', false],
@@ -269,17 +268,31 @@ test('the server and the client refuse the same profile names, and the command r
     ['foo\tbar', true], ['foo\nbar', true],
     ['default', true], ['0', true], ['配置', true], ['🙂', true],
   ]
-  for (const [name, accepted] of table) {
-    const label = JSON.stringify(name)
-    const server = validateConfig({ version: 2, profiles: Object.fromEntries([[name, { routes: {} }]]) }).length === 0
-    const client = profileNameIssue(name, {}, undefined) === null
-    const reachable = parseProfileArgument(name) === name && !keywords.includes(name)
-    assert.deepEqual({ server, client }, { server: accepted, client: accepted }, `${label}: the server and the client agree`)
-    if (accepted) assert.equal(reachable, true, `${label}: an accepted name is reachable by the command`)
-  }
-  for (const name of ['__proto__', 'constructor']) {
-    assert.equal(parseProfileArgument(name), name, `${name}: the command reads a stored reserved name; only writes refuse it`)
-  }
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-client-parity-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  mkdirSync(join(workspace, '.dsh'))
+  const file = join(workspace, '.dsh', 'pstack-models.json')
+  let handler
+  apply({
+    logger: { warn() {} },
+    skills: { registerProvider() {} },
+    inject(_names, callback) {
+      callback({ commands: { register(definition) { if (definition.name === 'pstack-profile') handler = definition.handler } } })
+    },
+    on() {},
+    get: () => undefined,
+  })
+  await withEnv({ PSTACK_DSH_ROUTES: undefined }, async () => {
+    for (const [name, accepted] of table) {
+      const label = JSON.stringify(name)
+      writeFileSync(file, JSON.stringify({ version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, [name]: { routes: {} } } }))
+      const server = validateConfig({ version: 2, profiles: Object.fromEntries([[name, { routes: {} }]]) }).length === 0
+      const client = profileNameIssue(name, {}, undefined) === null
+      const picked = await handler({ agent: { session: { header: { cwd: workspace } } }, rawInput: ` ${name}` })
+      const command = picked.text === `pstack profile for this session: ${name}. New sessions still use large.`
+      assert.deepEqual({ server, client, command }, { server: accepted, client: accepted, command: accepted }, `${label}: every side gives the same answer`)
+    }
+  })
 })
 
 test('validateConfig refuses a padded profile name with its own message', () => {
@@ -2755,6 +2768,26 @@ test('an instant switch on a file the server rejects moves the pointer without a
     },
   }, 'the repaired draft reaches the file and lands the held pointer')
   assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the repair save reports success')
+  page.unmount()
+})
+
+test('an instant switch to a stored padded name moves the pointer without a write', async () => {
+  const fetch = serverFileFetch({
+    disk: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, ' padded': { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the page opens on the file pointer')
+
+  clickProfile(page, ' padded')
+  await page.settle()
+  assert.equal(activeProfileName(page), ' padded', 'the pointer moves to the padded profile')
+  assert.equal(fetch.puts.length, 0, 'a padded name the server would refuse never sends the instant PUT')
+  assert.deepEqual(page.confirmCalls, [], 'the pointer-only switch asks nothing')
+  assert.deepEqual(statusTexts(page), [], 'the local switch reports no save error')
+  assert.equal(unsavedMarker(page), 1, 'the unwritten pointer marks the page dirty')
+  assert.equal(page.sessionStorage.length, 1, 'the unwritten pointer stores its draft')
+  assert.equal(fetch.disk().activeProfile, 'large', 'the file keeps its pointer')
   page.unmount()
 })
 

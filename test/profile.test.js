@@ -175,6 +175,28 @@ test('the keywords win over stored profiles of the same name, which still render
   assert.doesNotMatch(renderRoutes(file, cleared), /Chosen for this session/)
 })
 
+test('a reserved name is refused even when the file stores it, and it still renders', async t => {
+  const { env, workspace, file } = workspaceWith(t, {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: LARGE, small: SMALL, constructor: SMALL },
+  })
+  assert.match(renderRoutes(file, 'constructor'), /Active profile: `constructor`\./)
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
+  await withEnv(env, async () => {
+    for (const name of ['constructor', '__proto__', 'prototype']) {
+      const refused = await command.handler({ agent: agentWith([]), rawInput: ` ${name}` })
+      assert.equal(refused.kind, 'error', `${name}: the pick is refused`)
+      assert.equal(refused.text, `"${name}" is a reserved profile name in ${file}. Profiles: large, small.`)
+    }
+  })
+  const onlyReserved = workspaceWith(t, { version: 2, profiles: { off: SMALL, status: SMALL } })
+  await withEnv(onlyReserved.env, async () => {
+    const refused = await pluginWith(() => ({ get: () => onlyReserved.workspace })).commands['pstack-profile'].handler({ agent: agentWith([]), rawInput: ' prototype' })
+    assert.equal(refused.text, `"prototype" is a reserved profile name in ${onlyReserved.file}. Profiles: none.`)
+  })
+})
+
 test('a session profile renders its own routes, budget, and the chosen-for-this-session line', t => {
   const file = routesFileFor(t, { version: 2, activeProfile: 'large', profiles: { large: LARGE, small: SMALL } })
   const text = renderRoutes(file, 'small')
