@@ -231,6 +231,8 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   assert.equal(profileNameIssue('__proto__', {}, undefined), 'nameReserved')
   assert.equal(profileNameIssue('constructor', {}, undefined), 'nameReserved')
   assert.equal(profileNameIssue('prototype', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('off', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('status', {}, undefined), 'nameReserved')
   assert.equal(profileNameIssue('b', { a: {} }, undefined), null)
   const renamed = withRenamedProfile(
     { version: 2, activeProfile: 'a', profiles: { a: { routes: {} }, c: { routes: {} } } },
@@ -530,6 +532,7 @@ test('a reserved profile name from the loaded file blocks the save with a notice
   )
   assert.deepEqual(plain(issues.reservedNames), ['__proto__'], 'the reserved name is reported')
   assert.deepEqual(plain(collectIssues({ version: 2, profiles: { a: { routes: {} } } }, catalog).reservedNames), [])
+  assert.deepEqual(plain(collectIssues({ version: 2, profiles: { a: { routes: {} }, off: { routes: {} }, status: { routes: {} } } }, catalog).reservedNames), ['off', 'status'], 'the keywords are reported')
   const open = {
     loading: false, saving: false, dirty: true, migration: false,
     activeIssues: [], hiddenIssues: false, blankName: false,

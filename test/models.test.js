@@ -381,6 +381,17 @@ test('a reserved profile name survives a read and fails validation', () => {
   assert.deepEqual(validateConfig(three).map(error => error.profile), ['__proto__', 'constructor', 'prototype'])
 })
 
+test('the /pstack-profile keywords are reserved profile names', () => {
+  const config = parseConfig('{"version":2,"profiles":{"off":{"routes":{}},"status":{"routes":{}},"a":{"routes":{}}}}')
+  assert.deepEqual(Object.keys(config.profiles), ['off', 'status', 'a'], 'a stored keyword profile still reads')
+  assert.deepEqual(validateConfig(config), [
+    { profile: 'off', message: 'the profile name is reserved' },
+    { profile: 'status', message: 'the profile name is reserved' },
+  ])
+  const spaced = parseConfig('{"version":2,"profiles":{"profile 2":{"routes":{}}}}')
+  assert.deepEqual(validateConfig(spaced), [], 'a name with spaces is valid')
+})
+
 test('authorizedCatalog reads the model-selection allowlist', async () => {
   const ctx = {
     get(name) {

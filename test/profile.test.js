@@ -89,12 +89,13 @@ function agentWith(events, cwd) {
   return { session: cwd === undefined ? session : { ...session, header: { cwd } } }
 }
 
-test('parses the profile command grammar without lowering names', () => {
+test('parses the profile command grammar and keeps the spaces and case of a name', () => {
   assert.equal(parseProfileArgument(''), 'status')
   assert.equal(parseProfileArgument(' status '), 'status')
   assert.equal(parseProfileArgument(' off'), 'off')
   assert.equal(parseProfileArgument(' Large'), 'Large')
-  assert.equal(parseProfileArgument(' a b'), undefined)
+  assert.equal(parseProfileArgument(' a b'), 'a b')
+  assert.equal(parseProfileArgument(' profile 2 '), 'profile 2')
 })
 
 test('the last settled profile pick wins and status leaves it alone', async () => {
@@ -130,6 +131,48 @@ test('off clears the pick once it settles, and other commands do not count', asy
 
 test('a profile pick keeps its case', async () => {
   assert.equal(await readSessionProfile(sessionWith([pick(' Large')])), 'Large')
+})
+
+test('a name that holds spaces is one profile name for the command and the log', async t => {
+  const { env, workspace, file } = workspaceWith(t, {
+    version: 2,
+    activeProfile: 'large',
+    profiles: { large: LARGE, small: SMALL, 'profile 2': SMALL },
+  })
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
+  await withEnv(env, async () => {
+    const picked = await command.handler({ agent: agentWith([]), rawInput: ' profile 2' })
+    assert.equal(picked.kind, 'success')
+    assert.equal(picked.text, 'pstack profile for this session: profile 2. New sessions still use large.')
+    const status = await command.handler({ agent: agentWith([pick(' profile 2'), pick(' status')]), rawInput: ' status' })
+    assert.equal(status.text, 'pstack profile for this session: profile 2.')
+  })
+  const chosen = await readSessionProfile(sessionWith([pick(' profile 2')]))
+  assert.equal(chosen, 'profile 2')
+  const text = renderRoutes(file, chosen)
+  assert.match(text, /Active profile: `profile 2`\./)
+  assert.match(text, /Chosen for this session only\. Other sessions use `large`\./)
+  assert.match(text, /p\/tiny at effort low/)
+})
+
+test('the keywords win over stored profiles of the same name, which still render', async t => {
+  const profiles = { large: LARGE, small: SMALL, off: SMALL, status: SMALL }
+  const file = routesFileFor(t, { version: 2, activeProfile: 'large', profiles })
+  assert.match(renderRoutes(file, 'off'), /Active profile: `off`\./)
+  const { env, workspace } = workspaceWith(t, { version: 2, activeProfile: 'large', profiles })
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
+  await withEnv(env, async () => {
+    const off = await command.handler({ agent: agentWith([]), rawInput: ' off' })
+    assert.equal(off.kind, 'success')
+    assert.equal(off.text, "This session follows the file's active profile again.")
+    const status = await command.handler({ agent: agentWith([]), rawInput: ' status' })
+    assert.equal(status.kind, 'success')
+    assert.equal(status.text, "This session follows the file's active profile (large).")
+  })
+  const cleared = await readSessionProfile(sessionWith([pick(' small'), pick(' off')]))
+  assert.equal(cleared, undefined)
+  assert.match(renderRoutes(file, cleared), /Active profile: `large`\./)
+  assert.doesNotMatch(renderRoutes(file, cleared), /Chosen for this session/)
 })
 
 test('a session profile renders its own routes, budget, and the chosen-for-this-session line', t => {
@@ -260,18 +303,15 @@ test('status and a pick say when the file has no active profile', async t => {
   })
 })
 
-test('an unknown profile, an unreadable file, and bad usage come back as errors', async t => {
+test('an unknown profile, with or without spaces, and an unreadable file come back as errors', async t => {
   const good = workspaceWith(t)
   const commandFor = place => pluginWith(() => ({ get: () => place.workspace })).commands['pstack-profile']
   await withEnv(good.env, async () => {
     const command = commandFor(good)
-    const unknown = await command.handler({ agent: agentWith([]), rawInput: ' huge' })
-    assert.equal(unknown.kind, 'error')
-    assert.equal(unknown.text, `No profile "huge" in ${good.file}. Profiles: large, small.`)
-    for (const rawInput of [' a b', ' off extra']) {
-      const usage = await command.handler({ agent: agentWith([]), rawInput })
-      assert.equal(usage.kind, 'error')
-      assert.equal(usage.text, 'Usage: /pstack-profile <profile> | off | status')
+    for (const name of ['huge', 'a b', 'off extra']) {
+      const unknown = await command.handler({ agent: agentWith([]), rawInput: ` ${name}` })
+      assert.equal(unknown.kind, 'error')
+      assert.equal(unknown.text, `No profile "${name}" in ${good.file}. Profiles: large, small.`)
     }
   })
   const bare = workspaceWith(t, null)

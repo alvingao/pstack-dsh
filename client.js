@@ -49,7 +49,8 @@ window.__ModuleLoader__.load({
       { title: 'groupPanel', hint: 'groupPanelHint', roles: ['arena runners', 'arena cross-judge pool', 'interrogate reviewers'] },
     ]
     const EMPTY_CONFIG = { version: 2, profiles: {} }
-    const RESERVED_PROFILE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
+    // `off` and `status` are the `/pstack-profile` keywords, so the command cannot pick them as names.
+    const RESERVED_PROFILE_NAMES = new Set(['__proto__', 'constructor', 'prototype', 'off', 'status'])
     // <option> value of the no-active-profile placeholder. The NUL prefix
     // cannot collide with a real profile name, not even the "" name.
     const NO_ACTIVE_PROFILE = '\u0000no-active-profile'
