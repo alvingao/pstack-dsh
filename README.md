@@ -22,6 +22,7 @@ If pstack helps you, star and support the [original project](https://github.com/
 - **61 skills**: workflow skills such as `/how`, `/why`, `/teach`, `/architect`, `/arena`, `/swarm`, `/interrogate`, `/recall`, `/reflect`, `/tdd`, `/deslop`, `/unslop`, `/technical-writing`; 24 `principle-*` skills; verification, formal verification, statechart, and review skills.
 - **`/pstack-mode on|off|status`**, a per-session sticky mode that replaces Cursor Custom Modes. The full skill is not re-injected every turn; a short reminder points at it.
 - **`/pstack-profile <profile>|off|status`**, a per-session pick of one model-route profile. The file's `activeProfile` stays unchanged for other sessions and new sessions.
+- **Composer capsule**, a connected `pstack` control in each session composer. Its left segment toggles mode and its right segment picks the session-only profile. It sends the same `/pstack-mode` and `/pstack-profile` commands and writes no route file. Without a usable profile it shows **Not configured** with a `/setup-pstack` and Configure hint. Commands can appear as normal Chat rows.
 - **Dynamic model routes**, discovered from DSH and written to `.dsh/pstack-models.json` for one project or `~/.dsh/pstack-models.json` for every workspace. pstack passes a route per role, or inherits the session route when you have not configured one.
 - **Two role briefs** for delegates: `agents/poteto-agent.md` and `agents/comment-sicko.md`.
 - **Bilingual project docs**. The ported skills, playbooks, and the upstream guide stay in English.
@@ -108,9 +109,11 @@ index.js                 DSH Host plugin: skill provider + /pstack-mode + models
 lib/skills.js            discovery and frontmatter parsing
 lib/routes.js            role-route file reading and rendering
 lib/mode.js              sticky mode state, command, per-turn reminder
+lib/session-state.js     shared mode/profile fold and the pstack session projection
 lib/models.js            profile file format: parse, validate, write
 lib/models-api.js        pure JSON handlers for /pstack/api/models
-client.js                Plugins → pstack Configure page (web client)
+lib/session-options-api.js  read-only JSON handler for /pstack/api/session-options
+client.js                Plugins → pstack Configure page and composer capsule (web client)
 cordis.patch.yml         bundle patch row
 skills/                  61 bundled skills (English)
 agents/                  role briefs for delegates (English)

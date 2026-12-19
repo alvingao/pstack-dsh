@@ -75,6 +75,7 @@ test('version 2 keeps profiles and names the active one', t => {
   assert.deepEqual(activeRoutes(read.config), { 'bug-fix': OTHER_ROUTE })
   assert.equal(read.sourceVersion, 2)
   assert.equal(read.error, null)
+  assert.equal(read.readFailed, false)
 })
 
 test('a missing or unknown active profile leaves no active routes', () => {
@@ -118,6 +119,7 @@ test('malformed files report an error and no config', t => {
     assert.equal(read.exists, true, text)
     assert.equal(read.config, null, text)
     assert.equal(read.sourceVersion, null, text)
+    assert.equal(read.readFailed, false, text)
     assert.match(read.error, /malformed pstack-models\.json/, text)
     assert.throws(() => parseConfig(text), /malformed pstack-models\.json/, text)
     rmSync(path)
@@ -128,7 +130,26 @@ test('an absent file reads as absent', t => {
   const directory = tempDir('pstack-absent-')
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const read = readConfig(join(directory, 'pstack-models.json'))
-  assert.deepEqual(read, { exists: false, config: null, sourceVersion: null, error: null })
+  assert.deepEqual(read, { exists: false, config: null, sourceVersion: null, error: null, readFailed: false })
+})
+
+test('a file that cannot be read reports readFailed, unlike a malformed file', t => {
+  const directory = tempDir('pstack-unreadable-')
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const path = join(directory, 'pstack-models.json')
+  mkdirSync(path)
+  const unreadable = readConfig(path)
+  assert.equal(unreadable.exists, true)
+  assert.equal(unreadable.config, null)
+  assert.equal(unreadable.readFailed, true)
+  assert.match(unreadable.error, /^cannot read file:/)
+  rmSync(path, { recursive: true })
+  writeFileSync(path, '{not json')
+  const malformed = readConfig(path)
+  assert.equal(malformed.exists, true)
+  assert.equal(malformed.config, null)
+  assert.equal(malformed.readFailed, false)
+  assert.match(malformed.error, /malformed pstack-models\.json/)
 })
 
 test('serializeConfig round-trips an empty config', () => {

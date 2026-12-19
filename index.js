@@ -19,6 +19,8 @@ import { MODELS_API_PATH, handleModelsApi } from './lib/models-api.js'
 import { authorizedCatalog, optionalService, readConfig, writeConfig } from './lib/models.js'
 import { renderRoutes, routesFile, workspaceRoutesFile } from './lib/routes.js'
 import { installMode, readSessionProfile } from './lib/mode.js'
+import { SESSION_OPTIONS_API_PATH, handleSessionOptionsApi } from './lib/session-options-api.js'
+import { pstackProjectionDefinition } from './lib/session-state.js'
 import { installWorktreeGuard } from './lib/worktree-guard.js'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -184,6 +186,45 @@ function installModelsApi(ctx) {
   })
 }
 
+function installSessionOptionsApi(ctx) {
+  ctx.inject(['webServer'], scoped => {
+    const webServer = scoped?.webServer
+    if (webServer === undefined || typeof webServer.register !== 'function') return undefined
+    const route = {
+      kind: 'exact',
+      path: SESSION_OPTIONS_API_PATH,
+      handler: (req, res) => {
+        try {
+          const result = handleSessionOptionsApi({ method: req.method, url: req.url }, { routesFile, readConfig })
+          sendJson(res, result.status, result.body)
+        } catch (error) {
+          sendJson(res, 500, { error: { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) } })
+        }
+      },
+    }
+    const dispose = webServer.register(route)
+    return () => {
+      dispose()
+    }
+  })
+}
+
+function installPstackProjection(ctx) {
+  ctx.inject(['sessionProjections'], scoped => {
+    const projections = scoped?.sessionProjections
+    if (typeof projections?.register !== 'function') return undefined
+    const registration = projections.register(pstackProjectionDefinition)
+    if (typeof registration === 'function') return registration
+    if (registration !== null && typeof registration === 'object' && typeof registration.then === 'function') {
+      return registration.then(handle => () => {
+        if (typeof handle?.dispose === 'function') return handle.dispose()
+        return undefined
+      })
+    }
+    return undefined
+  })
+}
+
 /**
  * Mount the pstack skill provider, the sticky mode toggle, the session profile
  * command, and the models API.
@@ -200,4 +241,6 @@ export function apply(ctx) {
   installMode(ctx, { root, routes: async (cwd, session) => renderRoutes(routesFile(cwd), await readSessionProfile(session)) })
   installWorktreeGuard(ctx)
   installModelsApi(ctx)
+  installSessionOptionsApi(ctx)
+  installPstackProjection(ctx)
 }
