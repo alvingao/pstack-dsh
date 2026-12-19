@@ -325,6 +325,43 @@ test('no usable profiles shows a focusable Not configured button that reveals he
   assert.deepEqual(calls, ['/pstack-mode on'])
 })
 
+test('blur closes the help while the pointer stays over the hint and a new hover opens it again', async () => {
+  const page = mountCapsule({
+    fetch: response(options({ exists: false, readable: false, readFailed: false, activeProfile: null, profiles: [] })),
+  })
+  await page.settle()
+  assert.equal(help(page), undefined)
+
+  hintButton(page).props.onMouseEnter()
+  hintButton(page).props.onFocus()
+  hintButton(page).props.onClick()
+  await page.settle()
+  assert.match(textOf(help(page)), /No pstack profile is available/)
+  assert.equal(hintButton(page).props['aria-expanded'], true)
+
+  hintButton(page).props.onBlur()
+  await page.settle()
+  assert.equal(help(page), undefined, 'blur closes the help while the pointer still hovers')
+  assert.equal(hintButton(page).props['aria-expanded'], false)
+  assert.equal(hintButton(page).props['aria-describedby'], undefined)
+  assert.equal(page.documentListenerCount('pointerdown'), 0)
+  assert.equal(page.documentListenerCount('keydown'), 0)
+
+  hintButton(page).props.onMouseLeave()
+  await page.settle()
+  assert.equal(help(page), undefined)
+
+  hintButton(page).props.onMouseEnter()
+  await page.settle()
+  assert.match(textOf(help(page)), /No pstack profile is available/)
+  assert.equal(hintButton(page).props['aria-expanded'], true)
+
+  hintButton(page).props.onMouseLeave()
+  await page.settle()
+  assert.equal(help(page), undefined)
+  page.unmount()
+})
+
 test('Chinese strings localize the capsule labels, help, and unavailable state', async () => {
   const page = mountCapsule({
     lang: 'zh',

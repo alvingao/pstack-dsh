@@ -1402,7 +1402,7 @@ window.__ModuleLoader__.load({
             onMouseEnter: () => setHelpHover(true),
             onMouseLeave: () => setHelpHover(false),
             onFocus: () => { setHelpFocus(true); loadOptions() },
-            onBlur: () => { setHelpFocus(false); setHelpPinned(false) },
+            onBlur: () => { setHelpFocus(false); setHelpPinned(false); setHelpHover(false) },
             onClick: () => {
               if (helpPinned) closeHelp()
               else setHelpPinned(true)
