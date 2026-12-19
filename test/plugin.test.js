@@ -8,11 +8,11 @@ import { withEnv } from './helpers/env.js'
 
 function harness() {
   process.env.PSTACK_DSH_ROUTES = '/nonexistent/pstack-routes.json'
-  const state = { provider: undefined, command: undefined, preStep: undefined }
+  const state = { provider: undefined, commands: {}, preStep: undefined }
   const ctx = {
     skills: { registerProvider(create) { state.provider = create({}) } },
     inject(_deps, callback) { callback(ctx) },
-    commands: { register(definition) { state.command = definition } },
+    commands: { register(definition) { state.commands[definition.name] = definition } },
     on(event, listener) { if (event === 'agent/pre-step') state.preStep = listener },
     logger: { warn() {} },
   }
@@ -33,7 +33,8 @@ const run = args => ({ type: 'command/run', data: { name: 'pstack-mode', args } 
 const next = messages => async () => ({ kind: 'enter', messages })
 
 test('apply registers the provider and the pstack-mode command', async t => {
-  const { provider, command } = harness()
+  const { provider, commands } = harness()
+  const command = commands['pstack-mode']
   const list = await provider.list()
   assert.equal(list.length, 61)
   const definition = await provider.get(list.find(skill => skill.name === 'poteto-mode'))

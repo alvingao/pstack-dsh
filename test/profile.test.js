@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { apply } from '../index.js'
 import { parseProfileArgument, readSessionProfile } from '../lib/mode.js'
 import { renderRoutes } from '../lib/routes.js'
+import { withEnv } from './helpers/env.js'
 
 function sessionWith(events) {
   return {
@@ -28,6 +30,42 @@ function routesFileFor(t, config) {
   const file = join(directory, 'pstack-models.json')
   writeFileSync(file, JSON.stringify(config))
   return file
+}
+
+/** Apply the plugin and keep every registered command by name. */
+function pluginWith(getWorkingDirectory) {
+  const state = { commands: {} }
+  apply({
+    logger: { warn() {} },
+    skills: { registerProvider() {} },
+    inject(_names, callback) {
+      callback({ commands: { register(definition) { state.commands[definition.name] = definition } } })
+    },
+    on() {},
+    get(name) {
+      return name === 'workingDirectory' ? getWorkingDirectory() : undefined
+    },
+  })
+  return state.commands
+}
+
+/** A temp workspace with a route file (`large` active beside `small` by default, `null` for none) under a home with no file. */
+function workspaceWith(t, config = { version: 2, activeProfile: 'large', profiles: { large: LARGE, small: SMALL } }) {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-profile-home-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-profile-workspace-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  const file = join(workspace, '.dsh', 'pstack-models.json')
+  if (config !== null) {
+    mkdirSync(join(workspace, '.dsh'))
+    writeFileSync(file, typeof config === 'string' ? config : JSON.stringify(config))
+  }
+  return { env: { PSTACK_DSH_ROUTES: undefined, HOME: home }, workspace, file, home }
+}
+
+function agentWith(events, cwd) {
+  const session = sessionWith(events)
+  return { session: cwd === undefined ? session : { ...session, header: { cwd } } }
 }
 
 test('parses the profile command grammar without lowering names', () => {
@@ -124,4 +162,80 @@ test('an unreadable file keeps its text whatever the session profile', () => {
   assert.match(renderRoutes(file, 'small'), /No readable/)
   assert.doesNotMatch(renderRoutes(file, 'small'), /no longer holds/)
   assert.equal(renderRoutes(file, 'small'), renderRoutes(file))
+})
+
+test('the registered pstack-profile command picks, reports, and clears the session profile', async t => {
+  const { env, workspace } = workspaceWith(t)
+  const command = pluginWith(() => ({ get: () => workspace }))['pstack-profile']
+  assert.equal(command.description, 'Pick a pstack model-route profile for this session only')
+  assert.deepEqual(command.input, { hint: '<profile> | off | status' })
+  await withEnv(env, () => {
+    const picked = command.handler({ agent: agentWith([pick(' small')]), rawInput: ' small' })
+    assert.equal(picked.kind, 'success')
+    assert.equal(picked.text, 'pstack profile for this session: small. New sessions still use large.')
+    const status = command.handler({ agent: agentWith([pick(' small'), pick(' status')]), rawInput: ' status' })
+    assert.equal(status.kind, 'success')
+    assert.equal(status.text, 'pstack profile for this session: small.')
+    const off = command.handler({ agent: agentWith([pick(' small'), pick(' off')]), rawInput: ' off' })
+    assert.equal(off.kind, 'success')
+    assert.equal(off.text, "This session follows the file's active profile again.")
+  })
+})
+
+test('status reports the file while the session has no pick', async t => {
+  const { env, workspace } = workspaceWith(t)
+  const command = pluginWith(() => ({ get: () => workspace }))['pstack-profile']
+  await withEnv(env, () => {
+    const bare = command.handler({ agent: agentWith([]), rawInput: '' })
+    assert.equal(bare.text, "This session follows the file's active profile (large).")
+    assert.equal(command.handler({ agent: agentWith([pick(' off')]), rawInput: ' status' }).text, bare.text)
+  })
+})
+
+test('status and a pick say when the file has no active profile', async t => {
+  const { env, workspace } = workspaceWith(t, { version: 2, profiles: { large: LARGE, small: SMALL } })
+  const command = pluginWith(() => ({ get: () => workspace }))['pstack-profile']
+  await withEnv(env, () => {
+    assert.equal(command.handler({ agent: agentWith([]), rawInput: '' }).text, 'This session follows the file, which has no active profile.')
+    assert.equal(
+      command.handler({ agent: agentWith([pick(' small')]), rawInput: ' small' }).text,
+      'pstack profile for this session: small. New sessions follow the file, which has no active profile.',
+    )
+  })
+})
+
+test('an unknown profile, an unreadable file, and bad usage come back as errors', async t => {
+  const good = workspaceWith(t)
+  const commandFor = place => pluginWith(() => ({ get: () => place.workspace }))['pstack-profile']
+  await withEnv(good.env, () => {
+    const command = commandFor(good)
+    const unknown = command.handler({ agent: agentWith([]), rawInput: ' huge' })
+    assert.equal(unknown.kind, 'error')
+    assert.equal(unknown.text, `No profile "huge" in ${good.file}. Profiles: large, small.`)
+    for (const rawInput of [' a b', ' off extra']) {
+      const usage = command.handler({ agent: agentWith([]), rawInput })
+      assert.equal(usage.kind, 'error')
+      assert.equal(usage.text, 'Usage: /pstack-profile <profile> | off | status')
+    }
+  })
+  const bare = workspaceWith(t, null)
+  const homeFile = join(bare.home, '.dsh', 'pstack-models.json')
+  await withEnv(bare.env, () => {
+    const command = commandFor(bare)
+    assert.equal(command.handler({ agent: agentWith([]), rawInput: ' small' }).text, `No readable ${homeFile}. Run /setup-pstack first.`)
+    assert.equal(command.handler({ agent: agentWith([]), rawInput: '' }).text, `No readable ${homeFile}. Run /setup-pstack first.`)
+  })
+  const broken = workspaceWith(t, '{not json')
+  await withEnv(broken.env, () => {
+    assert.equal(commandFor(broken).handler({ agent: agentWith([]), rawInput: ' small' }).text, `No readable ${broken.file}. Run /setup-pstack first.`)
+  })
+})
+
+test('the command resolves the route file from the session header cwd when the workingDirectory service is unusable', async t => {
+  const { env, workspace, file } = workspaceWith(t)
+  const command = pluginWith(() => undefined)['pstack-profile']
+  await withEnv(env, () => {
+    assert.equal(command.handler({ agent: agentWith([], workspace), rawInput: ' small' }).text, 'pstack profile for this session: small. New sessions still use large.')
+    assert.equal(command.handler({ agent: agentWith([], workspace), rawInput: ' huge' }).text, `No profile "huge" in ${file}. Profiles: large, small.`)
+  })
 })
