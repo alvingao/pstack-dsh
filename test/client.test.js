@@ -255,11 +255,10 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   assert.ok(dicts.zh.nameReserved.length > 0, 'zh carries nameReserved')
 })
 
-test('the server, the client, and the /pstack-profile grammar agree on every profile name', () => {
+test('the server and the client refuse the same profile names, and the command reaches every name they accept', () => {
   const { module } = loadClient()
   const { profileNameIssue } = module.helpers
   const keywords = Object.values(PROFILE_KEYWORDS)
-  /** [name, whether the file accepts it]. A refused name is refused on every side, an accepted one is picked by the command. */
   const table = [
     ['', false], [' ', false], ['\t', false],
     ['off', false], ['status', false], ['off ', false], [' off', false],
@@ -274,9 +273,12 @@ test('the server, the client, and the /pstack-profile grammar agree on every pro
     const label = JSON.stringify(name)
     const server = validateConfig({ version: 2, profiles: Object.fromEntries([[name, { routes: {} }]]) }).length === 0
     const client = profileNameIssue(name, {}, undefined) === null
-    // The command picks a name only from a file the server accepts, so a refused name is unreachable.
-    const command = server && parseProfileArgument(name) === name && !keywords.includes(name)
-    assert.deepEqual({ server, client, command }, { server: accepted, client: accepted, command: accepted }, `${label}: the three name grammars agree`)
+    const reachable = parseProfileArgument(name) === name && !keywords.includes(name)
+    assert.deepEqual({ server, client }, { server: accepted, client: accepted }, `${label}: the server and the client agree`)
+    if (accepted) assert.equal(reachable, true, `${label}: an accepted name is reachable by the command`)
+  }
+  for (const name of ['__proto__', 'constructor']) {
+    assert.equal(parseProfileArgument(name), name, `${name}: the command reads a stored reserved name; only writes refuse it`)
   }
 })
 

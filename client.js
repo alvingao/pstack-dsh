@@ -102,7 +102,6 @@ window.__ModuleLoader__.load({
 
     function profileNameIssue(name, profiles, current) {
       if (typeof name !== 'string' || name.trim() === '') return 'nameBlank'
-      // `/pstack-profile` trims its argument, so a padded name cannot be picked.
       if (name !== name.trim()) return 'namePadded'
       if (RESERVED_PROFILE_NAMES.has(name)) return 'nameReserved'
       if (name !== current && Object.hasOwn(profiles, name)) return 'nameDuplicate'
