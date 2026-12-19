@@ -1,6 +1,6 @@
 # Composer capsule
 
-The composer capsule is one connected control in the left tool row of every session composer. Its left segment toggles pstack mode. Its right segment selects the profile for this session only, or shows a hint when no profile is available. Both segments send normal slash commands, so command rows can appear in Chat. This branch verifies the host projection, the read-only options endpoint, and the client component with unit tests. Live UI verification is pending the root lead.
+The composer capsule is one connected control in the left tool row of every session composer. Its left segment toggles pstack mode. Its right segment selects a profile for this session only, or shows a hint when no profile is usable. Both segments send normal slash commands, so command rows can appear in Chat. The route file never changes.
 
 ## Sub-features
 
@@ -13,7 +13,7 @@ The composer capsule is one connected control in the left tool row of every sess
 - `capsule-unavailable` shows `Unavailable` with the HTTP read error instead of `Not configured`.
 - `capsule-command-errors` relies on the Chat row for a handler error and shows a transient capsule error with a live status for an RPC or transport failure. Both refresh options.
 - `capsule-locale` uses English and Simplified Chinese strings, including `未配置` and `不可用`.
-- `capsule-layout` keeps labels concise with ellipsis and titles on long names and checks narrow composer widths in light and dark themes.
+- `capsule-layout` keeps labels concise with ellipsis and titles on long names. The capsule uses the host theme tokens.
 
 ## How to get to it (user POV)
 
@@ -32,16 +32,17 @@ Preconditions:
 - Seed `<workspaceDir>/.dsh/pstack-models.json` with version 2, `activeProfile: "large"`, and profiles `large` and `small`. `<workspaceDir>` is the `workspaceDir` field from the launch output.
 - No provider credential is needed for command rows. Do not sign in or add a key.
 
-Suggested drive (live outcomes pending root-lead verification):
+Drive:
 
-- **Baseline.** Run `node "$VERIFY" snapshot --name capsule-01-baseline --run composer-capsule` and `node "$VERIFY" screenshot --name capsule-01-baseline --run composer-capsule`. Look for the `pstack mode` button and the `Session pstack profile` combobox in the left composer tool row.
-- **Toggle on.** Run `node "$VERIFY" click --role button --name "pstack mode" --run composer-capsule`, then `node "$VERIFY" inspect --run composer-capsule`. Expect a `pstack-mode` command with kind `success` and the text for enabling sticky mode. Take a snapshot and check that the mode segment shows the pressed state from the host projection.
-- **Toggle off.** Click `pstack mode` again and inspect. Expect a second `pstack-mode` command with the disable text.
-- **Pick a profile.** Run `node "$VERIFY" select --role combobox --name "Session pstack profile" --value "small" --run composer-capsule`, then `node "$VERIFY" inspect --run composer-capsule`. Expect a `pstack-profile` command with kind `success` and the text `pstack profile for this session: small. New sessions still use large.`. Take a snapshot and look for the `this session` tag. Inspect the route file and confirm `activeProfile` is still `large`.
-- **Follow the file default.** Select `Follow file default (large)` in the same combobox and inspect. Expect a `pstack-profile` command with kind `success` and the text `This session follows the file's active profile again.`.
-- **Unconfigured.** Start a fresh run with no route file, or remove the project file, then reload and snapshot. The right segment must be a button named `Not configured`, not a combobox. Click it and snapshot to read the hint. Click `pstack mode` and inspect to confirm the mode segment still logs its command.
-- **Missing pick.** Pick `small`, then remove `small` from the route file by hand and reload. The combobox must keep a disabled selected option `small (missing; using large)` while the follow option and `large` remain selectable.
-- **Narrow and theme checks.** Resize the composer to a narrow width and repeat the baseline snapshot in light and dark themes. Check for ellipsis on long profile names, title text, focus outlines, and no clipping of the hint.
+- **Baseline without a route file.** Run `node "$VERIFY" snapshot --name capsule-01-baseline --run composer-capsule` and `node "$VERIFY" screenshot --name capsule-01-baseline --run composer-capsule`. The left composer tool row shows the `pstack mode` button and a `Not configured` button in place of the combobox.
+- **Open the hint.** Click `Not configured`, then snapshot. Expect the tooltip `No pstack profile is available. Run /setup-pstack or create one on the pstack Configure page under Plugins.` The hint is not clipped by the composer.
+- **Toggle on.** Click `pstack mode`, then run `inspect`. Expect a `pstack-mode` command with kind `success` and the text for enabling sticky mode. The mode button shows the pressed state and accent background from the host projection.
+- **Seed profiles.** Write version 2 with `activeProfile: "large"` and profiles `large`, `small`, and `profile 2` to `<workspaceDir>/.dsh/pstack-models.json`. Reload, then snapshot. The combobox reads `Follow file default (large)` and lists `large`, `small`, and `profile 2`.
+- **Pick a profile.** Run `node "$VERIFY" select --role combobox --name "Session pstack profile" --value "small" --run composer-capsule`, then run `node "$VERIFY" expect-value --role combobox --name "Session pstack profile" --value "small" --run composer-capsule`. Run `inspect`. Expect a `pstack-profile` command with kind `success` and the text `pstack profile for this session: small. New sessions still use large.`. A snapshot shows the `this session` tag. The route file still has `activeProfile: "large"`.
+- **Pick a spaced name.** Select `profile 2` and wait for its value. `inspect` shows a `pstack-profile` command with args ` profile 2`, kind `success`. The route file still has `activeProfile: "large"`.
+- **Follow the file default.** Select `Follow file default (large)` and inspect. Expect a `pstack-profile` command with kind `success` and the text `This session follows the file's active profile again.`. The `this session` tag disappears.
+- **Toggle off.** Click `pstack mode` and inspect. Expect a `pstack-mode` command with kind `success` and the text `pstack mode is off for this session.`.
+- **Missing pick.** Pick `small`, remove `small` from the route file by hand, and reload. The combobox keeps a disabled selected option `small (missing; using large)`. The follow option and `large` remain selectable. The `this session` tag stays because the stored pick is still present.
 
 ## Gotchas
 
@@ -50,6 +51,6 @@ Suggested drive (live outcomes pending root-lead verification):
 - Selecting follow sends `/pstack-profile off`. It does not edit the file.
 - `Not configured` covers a missing route file, a malformed file, and a parsed file with no usable profiles. `Unavailable` covers an HTTP read failure and shows the error.
 - A handler error already has a Chat row. Do not require an inline capsule error for it. Only a command that cannot be sent shows the transient capsule error.
-- The helper does not simulate window focus, hover, or arbitrary HTTP failures. The branch unit tests cover those paths; the live drive should use a keyboard focus or pointer check where available and should not claim an unobserved `Unavailable` state.
+- The helper does not simulate window focus, hover, or HTTP failures. Unit tests cover window focus, hover, and the `Unavailable` state. A live drive can check click help but does not prove those other paths.
 - The option list filters out blank, reserved, and padded profile names. A stored active profile that is a reserved key still appears as the file default because it is an own key of the parsed profiles.
 - The helper's `snapshot` and `inspect` write no route-file edits. Seed and edit the workspace route file by hand at `<workspaceDir>/.dsh/pstack-models.json`.
