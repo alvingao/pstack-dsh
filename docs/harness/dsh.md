@@ -112,7 +112,7 @@ At the first step of each turn while the mode is on, DSH appends one short remin
 
 `/pstack-profile <name>` uses that profile's role routes for the current session only. The route file and its `activeProfile` do not change, so new sessions and other sessions still use the active profile. The state is derived from the logged `/pstack-profile` commands, so resume and fork preserve it.
 
-- `/pstack-profile <name>` picks a profile from the file that a skill load reads: `PSTACK_DSH_ROUTES`, then `<project>/.dsh/pstack-models.json`, then `~/.dsh/pstack-models.json`. Profile names are case-sensitive file keys; a name may contain spaces, and `off` and `status` are reserved.
+- `/pstack-profile <name>` picks a profile from the file that a skill load reads: `PSTACK_DSH_ROUTES`, then `<project>/.dsh/pstack-models.json`, then `~/.dsh/pstack-models.json`. Profile names are case-sensitive file keys; a name may contain inner spaces but no leading or trailing whitespace, and `off` and `status` are reserved.
 - `/pstack-profile off` makes the session follow the file's active profile again.
 - `/pstack-profile` or `/pstack-profile status` reports the current choice.
 

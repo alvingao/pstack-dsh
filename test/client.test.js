@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 import { handleModelsApi } from '../lib/models-api.js'
-import { ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, writeConfig } from '../lib/models.js'
+import { PROFILE_KEYWORDS, ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, validateConfig, writeConfig } from '../lib/models.js'
+import { parseProfileArgument } from '../lib/mode.js'
 import { routesFile } from '../lib/routes.js'
 import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage, FakeNode } from './helpers/models-page.js'
 import { withEnv } from './helpers/env.js'
@@ -252,6 +253,61 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   const { dicts } = localeCalls[0]
   assert.ok(dicts.en.nameReserved.length > 0, 'en carries nameReserved')
   assert.ok(dicts.zh.nameReserved.length > 0, 'zh carries nameReserved')
+})
+
+test('the server, the client, and the /pstack-profile grammar agree on every profile name', () => {
+  const { module } = loadClient()
+  const { profileNameIssue } = module.helpers
+  const keywords = Object.values(PROFILE_KEYWORDS)
+  /** [name, whether the file accepts it]. A refused name is refused on every side, an accepted one is picked by the command. */
+  const table = [
+    ['', false], [' ', false], ['\t', false],
+    ['off', false], ['status', false], ['off ', false], [' off', false],
+    ['\u00A0foo', false], ['foo\u00A0', false],
+    ['__proto__', false], ['constructor', false],
+    ['Off', true], ['STATUS', true],
+    ['foo', true], ['foo bar', true], ['profile 2', true], ['foo  bar', true],
+    ['foo\tbar', true], ['foo\nbar', true],
+    ['default', true], ['0', true], ['配置', true], ['🙂', true],
+  ]
+  for (const [name, accepted] of table) {
+    const label = JSON.stringify(name)
+    const server = validateConfig({ version: 2, profiles: Object.fromEntries([[name, { routes: {} }]]) }).length === 0
+    const client = profileNameIssue(name, {}, undefined) === null
+    // The command picks a name only from a file the server accepts, so a refused name is unreachable.
+    const command = server && parseProfileArgument(name) === name && !keywords.includes(name)
+    assert.deepEqual({ server, client, command }, { server: accepted, client: accepted, command: accepted }, `${label}: the three name grammars agree`)
+  }
+})
+
+test('validateConfig refuses a padded profile name with its own message', () => {
+  const padded = 'the profile name must not have leading or trailing whitespace'
+  assert.deepEqual(validateConfig({ version: 2, profiles: { ' foo': { routes: {} }, 'off ': { routes: {} } } }), [
+    { profile: ' foo', message: padded },
+    { profile: 'off ', message: padded },
+  ])
+  assert.deepEqual(validateConfig({ version: 2, profiles: { 'foo bar': { routes: {} }, 'foo\tbar': { routes: {} } } }), [], 'inner whitespace stays valid')
+})
+
+test('a padded profile name is refused on rename and blocks the save with a notice', () => {
+  const { module } = loadClient()
+  const { buildCatalog, collectIssues, profileNameIssue, saveBlocked } = module.helpers
+  assert.equal(profileNameIssue(' foo', {}, undefined), 'namePadded')
+  assert.equal(profileNameIssue('off ', {}, undefined), 'namePadded')
+  const catalog = buildCatalog([])
+  const issues = collectIssues({ version: 2, profiles: { ' foo': { routes: {} }, bar: { routes: {} } } }, catalog)
+  assert.deepEqual(plain(issues.paddedNames), [' foo'], 'the padded name is reported')
+  assert.deepEqual(plain(collectIssues({ version: 2, profiles: { bar: { routes: {} }, 'foo bar': { routes: {} } } }, catalog).paddedNames), [], 'an inner space is not padding')
+  const open = {
+    loading: false, saving: false, dirty: true, migration: false,
+    activeIssues: [], hiddenIssues: false, blankName: false, reservedNames: [],
+  }
+  assert.equal(saveBlocked({ ...open, paddedNames: issues.paddedNames }), true, 'a padded name blocks the save')
+  assert.equal(saveBlocked({ ...open, paddedNames: [] }), false, 'no padded name keeps the save open')
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.equal(dicts.en.namePaddedNotice, 'Rename or delete the profile whose name has leading or trailing whitespace:')
+  assert.equal(dicts.zh.namePaddedNotice, '重命名或删除名称首尾有空白的预设：')
 })
 
 test('withBudget writes, replaces, and clears the active profile budget', () => {

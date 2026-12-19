@@ -102,6 +102,8 @@ window.__ModuleLoader__.load({
 
     function profileNameIssue(name, profiles, current) {
       if (typeof name !== 'string' || name.trim() === '') return 'nameBlank'
+      // `/pstack-profile` trims its argument, so a padded name cannot be picked.
+      if (name !== name.trim()) return 'namePadded'
       if (RESERVED_PROFILE_NAMES.has(name)) return 'nameReserved'
       if (name !== current && Object.hasOwn(profiles, name)) return 'nameDuplicate'
       return null
@@ -254,9 +256,11 @@ window.__ModuleLoader__.load({
       const byProfile = new Map()
       let hasBlankName = false
       const reservedNames = []
-      if (draft === null || draft === undefined) return { byProfile, hasBlankName, reservedNames }
+      const paddedNames = []
+      if (draft === null || draft === undefined) return { byProfile, hasBlankName, reservedNames, paddedNames }
       for (const [name, profile] of Object.entries(draft.profiles ?? {})) {
         if (typeof name !== 'string' || name.trim() === '') hasBlankName = true
+        else if (name !== name.trim()) paddedNames.push(name)
         if (RESERVED_PROFILE_NAMES.has(name)) reservedNames.push(name)
         if (!isRouteObject(profile)) continue
         const routes = profile.routes ?? {}
@@ -281,7 +285,7 @@ window.__ModuleLoader__.load({
         }
         if (rows.length > 0) byProfile.set(name, rows)
       }
-      return { byProfile, hasBlankName, reservedNames }
+      return { byProfile, hasBlankName, reservedNames, paddedNames }
     }
 
     /** Name every non-active profile that holds invalid routes, or null when none do. */
@@ -314,11 +318,11 @@ window.__ModuleLoader__.load({
 
     /** Save is blocked while a load or save runs, without a pending change or migration,
      * while the document answers to a session the view left, or while any row or name
-     * is invalid, or a profile name is reserved. */
-    function saveBlocked({ loading, saving, dirty, migration, sessionMismatch, activeIssues, hiddenIssues, blankName, reservedNames }) {
+     * is invalid, or a profile name is reserved or padded. */
+    function saveBlocked({ loading, saving, dirty, migration, sessionMismatch, activeIssues, hiddenIssues, blankName, reservedNames, paddedNames }) {
       return loading || saving || sessionMismatch || (!dirty && !migration)
         || activeIssues.length > 0 || hiddenIssues || blankName
-        || reservedNames?.length > 0
+        || reservedNames?.length > 0 || paddedNames?.length > 0
     }
 
     /** True when the footer still claims a save for a draft the user has changed. */
@@ -685,7 +689,9 @@ window.__ModuleLoader__.load({
       nameBlank: 'Enter a profile name.',
       nameDuplicate: 'That name is already used.',
       nameReserved: 'That name is reserved.',
+      namePadded: 'That name has leading or trailing whitespace.',
       nameReservedNotice: 'Rename or delete the reserved profile:',
+      namePaddedNotice: 'Rename or delete the profile whose name has leading or trailing whitespace:',
       nameBlankNotice: 'A profile has a blank name. Rename it.',
       activeProfile: 'Active',
       noActiveProfile: 'No profile is active',
@@ -784,7 +790,9 @@ window.__ModuleLoader__.load({
       nameBlank: '请输入预设名称。',
       nameDuplicate: '该名称已被使用。',
       nameReserved: '该名称是保留名称。',
+      namePadded: '该名称的首尾不能有空白。',
       nameReservedNotice: '重命名或删除保留名称的预设：',
+      namePaddedNotice: '重命名或删除名称首尾有空白的预设：',
       nameBlankNotice: '有一个预设名称为空，请重命名。',
       activeProfile: '生效中',
       noActiveProfile: '没有生效的预设',
@@ -1097,6 +1105,7 @@ window.__ModuleLoader__.load({
         hiddenIssues,
         blankName: issues.hasBlankName,
         reservedNames: issues.reservedNames,
+        paddedNames: issues.paddedNames,
       })
       const data = attached === null || meta === null ? null : {
         ...meta,
@@ -1453,6 +1462,10 @@ window.__ModuleLoader__.load({
                 issues.reservedNames.length > 0
                   ? h('p', { className: 'pstack-models-notice pstack-models-noticeError' }, `${t('nameReservedNotice')} ${issues.reservedNames.join(', ')}`)
                   : null,
+                issues.paddedNames.length > 0
+                  ? h('p', { className: 'pstack-models-notice pstack-models-noticeError' },
+                    `${t('namePaddedNotice')} ${issues.paddedNames.map(name => JSON.stringify(name)).join(', ')}`)
+                  : null,
                 h('div', { className: 'pstack-models-foot' },
                   h('div', { className: 'pstack-models-footMain' },
                     h('div', { className: 'pstack-models-footStatus' },
@@ -1518,6 +1531,10 @@ window.__ModuleLoader__.load({
           : null,
         issues.reservedNames.length > 0
           ? h('p', { className: 'pstack-models-notice pstack-models-noticeError' }, `${t('nameReservedNotice')} ${issues.reservedNames.join(', ')}`)
+          : null,
+        issues.paddedNames.length > 0
+          ? h('p', { className: 'pstack-models-notice pstack-models-noticeError' },
+            `${t('namePaddedNotice')} ${issues.paddedNames.map(name => JSON.stringify(name)).join(', ')}`)
           : null,
         h(FooterBar, { t, path: data.path, dirty, loading, saving, saveState, saveBlocked: saveDisabled, onSave, onReload }),
         h('p', { className: 'pstack-models-applyHint' }, t('applyHint')))

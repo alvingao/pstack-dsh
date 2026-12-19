@@ -109,7 +109,7 @@ Write the chosen file with this shape, overwriting the whole file so re-runs sta
 }
 ```
 
-The example above reflects a single-route session. Replace the routes and efforts with what your session actually reported. Name a profile after what it is for, such as `default`, `large`, or `cheap`.
+The example above reflects a single-route session. Replace the routes and efforts with what your session actually reported. Name a profile after what it is for, such as `default`, `large`, or `cheap`. Do not name a profile `off` or `status`, and do not pad the name with spaces.
 
 ### 7. Confirm
 

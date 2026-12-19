@@ -41,5 +41,5 @@ Each feature file starts with an H1 title and one paragraph. It then uses exactl
 - [Configure model routes](models-configuration.md) covers the Plugins → pstack Configure page, profile creation, rename, duplicate, and delete, role routes, both scopes, and the shadow notice.
 - [pstack models in DSH Settings](settings-models.md) covers the Settings section, its compact profile card, panel seat stacking, and the user-file save.
 - [Sticky pstack mode](pstack-mode.md) covers `/pstack-mode on|off|status`, invalid input, and durable command evidence.
-- [Session profile pick](session-profile.md) covers `/pstack-profile <profile>|off|status`, the chosen and stale lines in skill loads and the reminder, the unknown-name and usage errors, and the new-session reset.
+- [Session profile pick](session-profile.md) covers `/pstack-profile <profile>|off|status`, the chosen and stale lines in skill loads and the reminder, the unknown-name error, and the new-session reset.
 - [Bundled skill loading](bundled-skills.md) covers `/how` loading, the DSH header, route injection, the sticky reminder, and the provider precondition.

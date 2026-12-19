@@ -82,6 +82,7 @@ Preconditions:
 - `MISSING_CREDENTIAL` after a `/how` turn is `precondition-blocked`. DSH records the skill load and the reminder before the provider call fails. Do not add a key.
 - The `pstack-profile` row in Chat is not proof by itself. Use `inspect` to read the session log.
 - Profile names are case-sensitive file keys. `Small` is not `small`.
+- A name with leading or trailing whitespace is refused on write, and the command trims its argument, so such a name can never be picked.
 - A bare `/pstack-profile` also reports the status. The observed run used `status`.
 - The pick resolves against the file a skill load reads: `PSTACK_DSH_ROUTES`, then the project file, then the user file. The helper scrubs `PSTACK_DSH_ROUTES`.
 - The error text names the full run-local path of `<project file>`. The `Profiles:` list follows the file's key order.
