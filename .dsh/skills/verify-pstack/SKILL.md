@@ -1,6 +1,6 @@
 ---
 name: verify-pstack
-description: Verify the pstack DSH plugin in a disposable DeepSeek Harness Web instance with Chrome. Use for the Plugins → pstack Configure page, /pstack-mode, bundled skill loading, role routes, and route-file persistence.
+description: Verify the pstack DSH plugin in a disposable DeepSeek Harness Web instance with Chrome. Use for the Plugins → pstack Configure page, the Settings section, /pstack-mode, /pstack-profile, the composer capsule, bundled skill loading, role routes, and route-file persistence.
 ---
 
 # Verify pstack
@@ -96,7 +96,7 @@ Run the complete seeded proof after a plugin or harness change:
 node "$VERIFY" proof
 ```
 
-`proof` makes a fresh run. It covers the Configure page with rename, duplicate, and delete, sticky mode, and bundled skill loading. Drive the Settings section by hand. `proof` confirms that Doctor is read-only with a repository and runtime snapshot, runs the repository checks under the isolated environment, injects a conflicting `PSTACK_DSH_ROUTES` value into the launch environment, confirms the helper scrubs it, and then cleans up. It fails on any missing assertion, Doctor write, or lost evidence. It keeps every artifact.
+`proof` makes a fresh run. It covers the Configure page with rename, duplicate, and delete, sticky mode, and bundled skill loading. Drive the Settings section, the session profile pick, and the composer capsule by hand from their feature files. `proof` confirms that Doctor is read-only with a repository and runtime snapshot, runs the repository checks under the isolated environment, injects a conflicting `PSTACK_DSH_ROUTES` value into the launch environment, confirms the helper scrubs it, and then cleans up. It fails on any missing assertion, Doctor write, or lost evidence. It keeps every artifact.
 
 ## Cleanup
 

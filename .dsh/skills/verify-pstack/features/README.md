@@ -30,7 +30,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Keep the accepted artifacts in `.verify-artifacts/pstack/<run-id>/`.
 - Record the feature ID, entry point, run ID, and artifact path with every report.
 - Report an unmet precondition as a failed path. Mark a path that needs a provider as `precondition-blocked`; do not report a model answer when DSH logs `MISSING_CREDENTIAL`.
-- The `proof` command covers the Configure page, sticky mode, and bundled skill loading. Drive the Settings section by hand from a fresh run. A manual drive of one feature is evidence for that feature only.
+- The `proof` command covers the Configure page, sticky mode, and bundled skill loading. Drive the Settings section, the session profile pick, and the composer capsule by hand from their feature files. A manual drive of one feature is evidence for that feature only.
 
 ## Feature entry contract
 
