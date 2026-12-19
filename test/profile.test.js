@@ -32,21 +32,23 @@ function routesFileFor(t, config) {
   return file
 }
 
-/** Apply the plugin and keep every registered command by name. */
+/** Apply the plugin and keep every registered command by name and the pre-step hook. */
 function pluginWith(getWorkingDirectory) {
-  const state = { commands: {} }
+  const state = { commands: {}, preStep: undefined }
   apply({
     logger: { warn() {} },
     skills: { registerProvider() {} },
     inject(_names, callback) {
       callback({ commands: { register(definition) { state.commands[definition.name] = definition } } })
     },
-    on() {},
+    on(event, handler) {
+      if (event === 'agent/pre-step') state.preStep = handler
+    },
     get(name) {
       return name === 'workingDirectory' ? getWorkingDirectory() : undefined
     },
   })
-  return state.commands
+  return state
 }
 
 /** A temp workspace with a route file (`large` active beside `small` by default, `null` for none) under a home with no file. */
@@ -166,7 +168,7 @@ test('an unreadable file keeps its text whatever the session profile', () => {
 
 test('the registered pstack-profile command picks, reports, and clears the session profile', async t => {
   const { env, workspace } = workspaceWith(t)
-  const command = pluginWith(() => ({ get: () => workspace }))['pstack-profile']
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
   assert.equal(command.description, 'Pick a pstack model-route profile for this session only')
   assert.deepEqual(command.input, { hint: '<profile> | off | status' })
   await withEnv(env, () => {
@@ -184,7 +186,7 @@ test('the registered pstack-profile command picks, reports, and clears the sessi
 
 test('status reports the file while the session has no pick', async t => {
   const { env, workspace } = workspaceWith(t)
-  const command = pluginWith(() => ({ get: () => workspace }))['pstack-profile']
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
   await withEnv(env, () => {
     const bare = command.handler({ agent: agentWith([]), rawInput: '' })
     assert.equal(bare.text, "This session follows the file's active profile (large).")
@@ -194,7 +196,7 @@ test('status reports the file while the session has no pick', async t => {
 
 test('status and a pick say when the file has no active profile', async t => {
   const { env, workspace } = workspaceWith(t, { version: 2, profiles: { large: LARGE, small: SMALL } })
-  const command = pluginWith(() => ({ get: () => workspace }))['pstack-profile']
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
   await withEnv(env, () => {
     assert.equal(command.handler({ agent: agentWith([]), rawInput: '' }).text, 'This session follows the file, which has no active profile.')
     assert.equal(
@@ -206,7 +208,7 @@ test('status and a pick say when the file has no active profile', async t => {
 
 test('an unknown profile, an unreadable file, and bad usage come back as errors', async t => {
   const good = workspaceWith(t)
-  const commandFor = place => pluginWith(() => ({ get: () => place.workspace }))['pstack-profile']
+  const commandFor = place => pluginWith(() => ({ get: () => place.workspace })).commands['pstack-profile']
   await withEnv(good.env, () => {
     const command = commandFor(good)
     const unknown = command.handler({ agent: agentWith([]), rawInput: ' huge' })
@@ -233,9 +235,25 @@ test('an unknown profile, an unreadable file, and bad usage come back as errors'
 
 test('the command resolves the route file from the session header cwd when the workingDirectory service is unusable', async t => {
   const { env, workspace, file } = workspaceWith(t)
-  const command = pluginWith(() => undefined)['pstack-profile']
+  const command = pluginWith(() => undefined).commands['pstack-profile']
   await withEnv(env, () => {
     assert.equal(command.handler({ agent: agentWith([], workspace), rawInput: ' small' }).text, 'pstack profile for this session: small. New sessions still use large.')
     assert.equal(command.handler({ agent: agentWith([], workspace), rawInput: ' huge' }).text, `No profile "huge" in ${file}. Profiles: large, small.`)
+  })
+})
+
+test('the sticky-mode reminder renders the session profile', async t => {
+  const { env, workspace } = workspaceWith(t)
+  const { preStep } = pluginWith(() => ({ get: () => workspace }))
+  await withEnv(env, async () => {
+    const decision = await preStep(
+      { agent: agentWith([mode(' on'), pick(' small')]), step: 1, signal: { aborted: false } },
+      async () => ({ kind: 'accept', messages: [] }),
+    )
+    const text = decision.messages.at(-1).content[0].text
+    assert.match(text, /Active profile: `small`\./)
+    assert.match(text, /Chosen for this session only\. Other sessions use `large`\./)
+    assert.match(text, /p\/tiny/)
+    assert.doesNotMatch(text, /p\/big/)
   })
 })
