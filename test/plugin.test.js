@@ -25,6 +25,7 @@ function agentWith(events) {
     session: {
       seq: events.length,
       eventAt(seq) { return events[seq] },
+      readEvents: async () => events,
     },
   }
 }
@@ -130,8 +131,7 @@ test('a lookup scoped to the calling agent renders that session profile', async 
       { type: 'command/done', data: { commandId, kind } },
     ]
   }
-  const log = [command('pstack-profile', ' small'), command('pstack-profile', ' huge', 'error')].flat()
-  const session = { seq: log.length, eventAt: seq => log[seq] }
+  const session = { readEvents: async () => [command('pstack-profile', ' small'), command('pstack-profile', ' huge', 'error')].flat() }
   await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
     const plain = await provider.get(skill, { cwd: workspace })
     assert.match(plain.content, /Active profile: `large`\./)

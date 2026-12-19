@@ -37,7 +37,7 @@ const MAX_MODELS_BODY_BYTES = 1024 * 1024
  */
 function sessionOf(scope) {
   const session = scope?.session
-  return typeof session?.seq === 'number' && typeof session?.eventAt === 'function' ? session : undefined
+  return typeof session?.readEvents === 'function' ? session : undefined
 }
 
 function renderHeader(root) {
@@ -72,7 +72,7 @@ function createProvider(root) {
         provider: PROVIDER,
         source: 'bundled',
         resourceBase: { kind: 'directory', path: known.directory },
-        content: `${header}\n\n${renderRoutes(routesFile(options?.cwd), readSessionProfile(session))}\n\n${body.trimStart()}`,
+        content: `${header}\n\n${renderRoutes(routesFile(options?.cwd), await readSessionProfile(session))}\n\n${body.trimStart()}`,
       }
     },
   }
@@ -197,7 +197,7 @@ export function apply(ctx) {
     else console.warn(warning)
   }
   ctx.skills.registerProvider(() => provider)
-  installMode(ctx, { root, routes: (cwd, session) => renderRoutes(routesFile(cwd), readSessionProfile(session)) })
+  installMode(ctx, { root, routes: async (cwd, session) => renderRoutes(routesFile(cwd), await readSessionProfile(session)) })
   installWorktreeGuard(ctx)
   installModelsApi(ctx)
 }
