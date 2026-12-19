@@ -21,6 +21,7 @@ DeepSeek Harness, not an official Cursor or DeepSeek project.
 - Cursor tool, subagent, path, and model vocabulary adapted to DSH, with the mapping in
   [`docs/harness/dsh.md`](./docs/harness/dsh.md).
 - A per-session `/pstack-mode on|off|status` command that replaces Cursor Custom Modes.
+- A per-session `/pstack-profile <profile>|off|status` command that picks one profile without editing the route file.
 - `.dsh/pstack-models.json` or `~/.dsh/pstack-models.json` role routes discovered from DSH's `list_subagent_models`,
   replacing the Cursor model rule file.
 - The original Cursor plugin manifests (`plugin.json`, `.cursor-plugin/plugin.json`) are

@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
+import { apply } from '../index.js'
 import { handleModelsApi } from '../lib/models-api.js'
-import { ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, writeConfig } from '../lib/models.js'
+import { ROLE_ORDER, SEAT_LIMITS, parseConfig, readConfig, serializeConfig, validateConfig, writeConfig } from '../lib/models.js'
 import { routesFile } from '../lib/routes.js'
 import { mountModelsPage, selectByLabel, choose, buttonByText, createSessionStorage, FakeNode } from './helpers/models-page.js'
 import { withEnv } from './helpers/env.js'
@@ -231,6 +232,8 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   assert.equal(profileNameIssue('__proto__', {}, undefined), 'nameReserved')
   assert.equal(profileNameIssue('constructor', {}, undefined), 'nameReserved')
   assert.equal(profileNameIssue('prototype', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('off', {}, undefined), 'nameReserved')
+  assert.equal(profileNameIssue('status', {}, undefined), 'nameReserved')
   assert.equal(profileNameIssue('b', { a: {} }, undefined), null)
   const renamed = withRenamedProfile(
     { version: 2, activeProfile: 'a', profiles: { a: { routes: {} }, c: { routes: {} } } },
@@ -250,6 +253,76 @@ test('reserved profile names are rejected and renames keep every profile', () =>
   const { dicts } = localeCalls[0]
   assert.ok(dicts.en.nameReserved.length > 0, 'en carries nameReserved')
   assert.ok(dicts.zh.nameReserved.length > 0, 'zh carries nameReserved')
+})
+
+test('the server, the client, and the command give the same answer for every profile name', async t => {
+  const { module } = loadClient()
+  const { profileNameIssue } = module.helpers
+  const table = [
+    ['', false], [' ', false], ['\t', false],
+    ['off', false], ['status', false], ['off ', false], [' off', false],
+    ['\u00A0foo', false], ['foo\u00A0', false],
+    ['__proto__', false], ['constructor', false],
+    ['Off', true], ['STATUS', true],
+    ['foo', true], ['foo bar', true], ['profile 2', true], ['foo  bar', true],
+    ['foo\tbar', true], ['foo\nbar', true],
+    ['default', true], ['0', true], ['配置', true], ['🙂', true],
+  ]
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-client-parity-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  mkdirSync(join(workspace, '.dsh'))
+  const file = join(workspace, '.dsh', 'pstack-models.json')
+  let handler
+  apply({
+    logger: { warn() {} },
+    skills: { registerProvider() {} },
+    inject(_names, callback) {
+      callback({ commands: { register(definition) { if (definition.name === 'pstack-profile') handler = definition.handler } } })
+    },
+    on() {},
+    get: () => undefined,
+  })
+  await withEnv({ PSTACK_DSH_ROUTES: undefined }, async () => {
+    for (const [name, accepted] of table) {
+      const label = JSON.stringify(name)
+      writeFileSync(file, JSON.stringify({ version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, [name]: { routes: {} } } }))
+      const server = validateConfig({ version: 2, profiles: Object.fromEntries([[name, { routes: {} }]]) }).length === 0
+      const client = profileNameIssue(name, {}, undefined) === null
+      const picked = await handler({ agent: { session: { header: { cwd: workspace } } }, rawInput: ` ${name}` })
+      const command = picked.text === `pstack profile for this session: ${name}. New sessions still use large.`
+      assert.deepEqual({ server, client, command }, { server: accepted, client: accepted, command: accepted }, `${label}: every side gives the same answer`)
+    }
+  })
+})
+
+test('validateConfig refuses a padded profile name with its own message', () => {
+  const padded = 'the profile name must not have leading or trailing whitespace'
+  assert.deepEqual(validateConfig({ version: 2, profiles: { ' foo': { routes: {} }, 'off ': { routes: {} } } }), [
+    { profile: ' foo', message: padded },
+    { profile: 'off ', message: padded },
+  ])
+  assert.deepEqual(validateConfig({ version: 2, profiles: { 'foo bar': { routes: {} }, 'foo\tbar': { routes: {} } } }), [], 'inner whitespace stays valid')
+})
+
+test('a padded profile name is refused on rename and blocks the save with a notice', () => {
+  const { module } = loadClient()
+  const { buildCatalog, collectIssues, profileNameIssue, saveBlocked } = module.helpers
+  assert.equal(profileNameIssue(' foo', {}, undefined), 'namePadded')
+  assert.equal(profileNameIssue('off ', {}, undefined), 'namePadded')
+  const catalog = buildCatalog([])
+  const issues = collectIssues({ version: 2, profiles: { ' foo': { routes: {} }, bar: { routes: {} } } }, catalog)
+  assert.deepEqual(plain(issues.paddedNames), [' foo'], 'the padded name is reported')
+  assert.deepEqual(plain(collectIssues({ version: 2, profiles: { bar: { routes: {} }, 'foo bar': { routes: {} } } }, catalog).paddedNames), [], 'an inner space is not padding')
+  const open = {
+    loading: false, saving: false, dirty: true, migration: false,
+    activeIssues: [], hiddenIssues: false, blankName: false, reservedNames: [],
+  }
+  assert.equal(saveBlocked({ ...open, paddedNames: issues.paddedNames }), true, 'a padded name blocks the save')
+  assert.equal(saveBlocked({ ...open, paddedNames: [] }), false, 'no padded name keeps the save open')
+  const { localeCalls } = applyClient(module)
+  const { dicts } = localeCalls[0]
+  assert.equal(dicts.en.namePaddedNotice, 'Rename or delete the profile whose name has leading or trailing whitespace:')
+  assert.equal(dicts.zh.namePaddedNotice, '重命名或删除名称首尾有空白的预设：')
 })
 
 test('withBudget writes, replaces, and clears the active profile budget', () => {
@@ -530,6 +603,7 @@ test('a reserved profile name from the loaded file blocks the save with a notice
   )
   assert.deepEqual(plain(issues.reservedNames), ['__proto__'], 'the reserved name is reported')
   assert.deepEqual(plain(collectIssues({ version: 2, profiles: { a: { routes: {} } } }, catalog).reservedNames), [])
+  assert.deepEqual(plain(collectIssues({ version: 2, profiles: { a: { routes: {} }, off: { routes: {} }, status: { routes: {} } } }, catalog).reservedNames), ['off', 'status'], 'the keywords are reported')
   const open = {
     loading: false, saving: false, dirty: true, migration: false,
     activeIssues: [], hiddenIssues: false, blankName: false,
@@ -2694,6 +2768,26 @@ test('an instant switch on a file the server rejects moves the pointer without a
     },
   }, 'the repaired draft reaches the file and lands the held pointer')
   assert.deepEqual(statusTexts(page), ['saveSuccess'], 'the repair save reports success')
+  page.unmount()
+})
+
+test('an instant switch to a stored padded name moves the pointer without a write', async () => {
+  const fetch = serverFileFetch({
+    disk: { version: 2, activeProfile: 'large', profiles: { large: { routes: {} }, ' padded': { routes: {} } } },
+  })
+  const page = mountModelsPage({ fetch: fetch.impl, confirm: () => false })
+  await page.settle()
+  assert.equal(activeProfileName(page), 'large', 'the page opens on the file pointer')
+
+  clickProfile(page, ' padded')
+  await page.settle()
+  assert.equal(activeProfileName(page), ' padded', 'the pointer moves to the padded profile')
+  assert.equal(fetch.puts.length, 0, 'a padded name the server would refuse never sends the instant PUT')
+  assert.deepEqual(page.confirmCalls, [], 'the pointer-only switch asks nothing')
+  assert.deepEqual(statusTexts(page), [], 'the local switch reports no save error')
+  assert.equal(unsavedMarker(page), 1, 'the unwritten pointer marks the page dirty')
+  assert.equal(page.sessionStorage.length, 1, 'the unwritten pointer stores its draft')
+  assert.equal(fetch.disk().activeProfile, 'large', 'the file keeps its pointer')
   page.unmount()
 })
 

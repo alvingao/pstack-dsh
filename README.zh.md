@@ -21,6 +21,7 @@ pstack 由 **Lauren Tan（[poteto](https://x.com/poteto)）** 创建和维护，
 - **`/poteto-mode`** 和 **23 个 playbook**：调查、修 bug、性能、hillclimb、运行时与 trace 取证、新功能、重构、原型、视觉一致性、编写技能、eval、babysit、发布、自主运行、autopilot-full、autopilot-stack、会话接管、安全暂停、多阶段计划、worktree 清理、开 PR。
 - **61 个技能**：`/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/deslop`、`/unslop`、`/technical-writing` 等工作流技能，24 个 `principle-*` 原则技能，以及验证、形式化验证、statechart、评审类技能。
 - **`/pstack-mode on|off|status`**：按会话保持的粘性模式，替代 Cursor Custom Modes。每轮不会重复注入完整技能，只附一条简短提醒。
+- **`/pstack-profile <profile>|off|status`**：只为当前会话选用一个模型路由 profile。文件里的 `activeProfile` 不变，其他会话和新会话照旧使用它。
 - **动态模型路由**：通过 DSH 发现可用路由，写入项目内的 `.dsh/pstack-models.json` 或用户级的 `~/.dsh/pstack-models.json`；每个角色可以指定路由，未配置时继承当前会话路线。
 - **两个委派角色说明**：`agents/poteto-agent.md` 和 `agents/comment-sicko.md`。
 - **中英双语文档**。移植后的技能、playbook 和上游指南保持英文。
@@ -52,6 +53,7 @@ dsh plugin --profile desktop add @tanyun/pstack-dsh
 /setup-pstack                          配置角色路由和推理预算
 /poteto-mode 修复 src/queue.test.ts 里不稳定的测试。先复现，再修复并验证。
 /pstack-mode on                        让 poteto-mode 在整个会话中保持开启
+/pstack-profile small                  只在本会话使用 `small` 这个 profile
 /poteto-help                           不知道该用哪个技能或 playbook 时问它
 ```
 
@@ -94,6 +96,7 @@ Configure 页面会把未保存的草稿保存在浏览器标签页的 `sessionS
 | --- | --- |
 | `/poteto-mode <任务>` | 按某个 playbook 执行一个任务 |
 | `/pstack-mode on\|off\|status` | 会话级粘性模式，resume/fork 后仍然有效 |
+| `/pstack-profile <profile>\|off\|status` | 只在本会话使用指定的模型路由 profile，resume/fork 后仍然有效 |
 | `/setup-pstack` | 发现路由并写入 `.dsh/pstack-models.json` 或用户级文件 |
 | `/poteto-help` | 把问题路由到正确的技能、playbook 或指南页面 |
 | `/how`、`/why`、`/teach`、`/architect`、`/arena`、`/swarm`、`/interrogate`、`/recall`、`/reflect`、`/tdd`、`/deslop`、`/unslop`…… | 单个技能；见 [`skills/`](skills/) |

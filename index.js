@@ -2,11 +2,12 @@
  * `@tanyun/pstack-dsh` — poteto's pstack, ported to DeepSeek Harness.
  *
  * Registers one skill provider for every bundled `<root>/skills/<name>/SKILL.md`
- * and the per-session `/pstack-mode` toggle. Every loaded skill carries the DSH
- * harness mapping and the current role routes, so a skill invoked with `/name`
- * or through DSH's `skill` tool works without the reader having to remember
- * Cursor's vocabulary. When a web server is present, it also serves the
- * `/pstack/api/models` JSON API behind the Plugins → pstack Configure page.
+ * and the per-session `/pstack-mode` toggle and `/pstack-profile` pick.
+ * Every loaded skill carries the DSH harness mapping and the current role
+ * routes, so a skill invoked with `/name` or through DSH's `skill` tool works
+ * without the reader having to remember Cursor's vocabulary. When a web
+ * server is present, it also serves the `/pstack/api/models` JSON API behind
+ * the Plugins → pstack Configure page.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -17,7 +18,7 @@ import { discoverSkills, parseFrontmatter } from './lib/skills.js'
 import { MODELS_API_PATH, handleModelsApi } from './lib/models-api.js'
 import { authorizedCatalog, optionalService, readConfig, writeConfig } from './lib/models.js'
 import { renderRoutes, routesFile, workspaceRoutesFile } from './lib/routes.js'
-import { installMode } from './lib/mode.js'
+import { installMode, readSessionProfile } from './lib/mode.js'
 import { installWorktreeGuard } from './lib/worktree-guard.js'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -29,6 +30,15 @@ export const inject = ['skills']
 const PROVIDER = 'pstack'
 
 const MAX_MODELS_BODY_BYTES = 1024 * 1024
+
+/**
+ * The live session of a skill lookup. DSH hands `provider.get` the calling
+ * Agent as `options.scope`, a field the typed `SkillLookupOptions` omits.
+ */
+function sessionOf(scope) {
+  const session = scope?.session
+  return typeof session?.readEvents === 'function' ? session : undefined
+}
 
 function renderHeader(root) {
   return [
@@ -54,6 +64,7 @@ function createProvider(root) {
     async get(candidate, options) {
       const known = byName.get(candidate.name) ?? candidate
       const { data, body } = parseFrontmatter(readFileSync(known.file, 'utf8'))
+      const session = sessionOf(options?.scope)
       return {
         name: typeof data.name === 'string' ? data.name : known.name,
         description: typeof data.description === 'string' ? data.description : known.description,
@@ -61,7 +72,7 @@ function createProvider(root) {
         provider: PROVIDER,
         source: 'bundled',
         resourceBase: { kind: 'directory', path: known.directory },
-        content: `${header}\n\n${renderRoutes(routesFile(options?.cwd))}\n\n${body.trimStart()}`,
+        content: `${header}\n\n${renderRoutes(routesFile(options?.cwd), await readSessionProfile(session))}\n\n${body.trimStart()}`,
       }
     },
   }
@@ -174,7 +185,8 @@ function installModelsApi(ctx) {
 }
 
 /**
- * Mount the pstack skill provider, the sticky mode toggle, and the models API.
+ * Mount the pstack skill provider, the sticky mode toggle, the session profile
+ * command, and the models API.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
@@ -185,7 +197,7 @@ export function apply(ctx) {
     else console.warn(warning)
   }
   ctx.skills.registerProvider(() => provider)
-  installMode(ctx, { root, routes: cwd => renderRoutes(routesFile(cwd)) })
+  installMode(ctx, { root, routes: async (cwd, session) => renderRoutes(routesFile(cwd), await readSessionProfile(session)) })
   installWorktreeGuard(ctx)
   installModelsApi(ctx)
 }

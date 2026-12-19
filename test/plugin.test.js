@@ -8,11 +8,11 @@ import { withEnv } from './helpers/env.js'
 
 function harness() {
   process.env.PSTACK_DSH_ROUTES = '/nonexistent/pstack-routes.json'
-  const state = { provider: undefined, command: undefined, preStep: undefined }
+  const state = { provider: undefined, commands: {}, preStep: undefined }
   const ctx = {
     skills: { registerProvider(create) { state.provider = create({}) } },
     inject(_deps, callback) { callback(ctx) },
-    commands: { register(definition) { state.command = definition } },
+    commands: { register(definition) { state.commands[definition.name] = definition } },
     on(event, listener) { if (event === 'agent/pre-step') state.preStep = listener },
     logger: { warn() {} },
   }
@@ -25,6 +25,7 @@ function agentWith(events) {
     session: {
       seq: events.length,
       eventAt(seq) { return events[seq] },
+      readEvents: async () => events,
     },
   }
 }
@@ -33,7 +34,8 @@ const run = args => ({ type: 'command/run', data: { name: 'pstack-mode', args } 
 const next = messages => async () => ({ kind: 'enter', messages })
 
 test('apply registers the provider and the pstack-mode command', async t => {
-  const { provider, command } = harness()
+  const { provider, commands } = harness()
+  const command = commands['pstack-mode']
   const list = await provider.list()
   assert.equal(list.length, 61)
   const definition = await provider.get(list.find(skill => skill.name === 'poteto-mode'))
@@ -100,6 +102,49 @@ test('an active mode appends one reminder at the first step of a turn', async ()
 
   const later = await preStep({ agent, step: 2, signal: new AbortController().signal }, next([{ role: 'user' }]))
   assert.equal(later.messages.length, 1)
+})
+
+test('a lookup scoped to the calling agent renders that session profile', async t => {
+  const { provider } = harness()
+  const list = await provider.list()
+  const skill = list.find(candidate => candidate.name === 'poteto-mode')
+  const home = mkdtempSync(join(tmpdir(), 'pstack-home-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'pstack-workspace-'))
+  t.after(() => {
+    rmSync(home, { recursive: true, force: true })
+    rmSync(workspace, { recursive: true, force: true })
+  })
+  mkdirSync(join(workspace, '.dsh'))
+  writeFileSync(join(workspace, '.dsh', 'pstack-models.json'), JSON.stringify({
+    version: 2,
+    activeProfile: 'large',
+    profiles: {
+      large: { budget: 'large', routes: { 'swarm workers': { provider: 'ws', model: 'big', reasoning_effort: 'high' } } },
+      small: { budget: 'small', routes: { 'swarm workers': { provider: 'ws', model: 'tiny', reasoning_effort: 'low' } } },
+    },
+  }))
+  let commandId = 0
+  const command = (name, args, kind = 'success') => {
+    commandId += 1
+    return [
+      { type: 'command/run', data: { commandId, name, args, source: { kind: 'user' } } },
+      { type: 'command/done', data: { commandId, kind } },
+    ]
+  }
+  const session = { readEvents: async () => [command('pstack-profile', ' small'), command('pstack-profile', ' huge', 'error')].flat() }
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
+    const plain = await provider.get(skill, { cwd: workspace })
+    assert.match(plain.content, /Active profile: `large`\./)
+    assert.doesNotMatch(plain.content, /Chosen for this session/)
+    const scoped = await provider.get(skill, { cwd: workspace, scope: { session } })
+    assert.match(scoped.content, /Active profile: `small`\./)
+    assert.match(scoped.content, /Chosen for this session only\. Other sessions use `large`\./)
+    assert.match(scoped.content, /ws\/tiny at effort low/)
+    assert.doesNotMatch(scoped.content, /ws\/big/)
+    assert.doesNotMatch(scoped.content, /huge/)
+    const noSession = await provider.get(skill, { cwd: workspace, scope: {} })
+    assert.equal(noSession.content, plain.content)
+  })
 })
 
 test('an inactive mode, a rejected step, or an already-loaded skill adds nothing', async () => {
