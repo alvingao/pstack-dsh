@@ -7,7 +7,7 @@ description: Configure which DeepSeek Harness routes pstack uses per role and at
 
 Write `.dsh/pstack-models.json` for this workspace (the default) or `~/.dsh/pstack-models.json` for every workspace. Every pstack skill reads it. This port runs on DeepSeek Harness, so routes come from DSH's `list_subagent_models` tool, not from Cursor model slugs.
 
-The file is version 2. It holds named profiles. Each profile has a `budget` and `routes` for the ten roles. One profile is `activeProfile`, and pstack uses only that profile. The **Plugins → pstack** Configure page edits the same file. Use this skill to build a profile through conversation; use that page to switch or fine-tune profiles.
+The file is version 2. It holds named profiles. Each profile has a `budget` and `routes` for the ten roles. One profile is `activeProfile`, and pstack uses that profile unless a session picks another with `/pstack-profile <name>`. The **Plugins → pstack** Configure page edits the same file. Use this skill to build a profile through conversation; use that page to switch or fine-tune profiles.
 
 ## Steps
 
@@ -26,7 +26,7 @@ If the tool is missing entirely, say so, set every role to `inherit-parent`, and
 
 If `<project>/.dsh/pstack-models.json` or `~/.dsh/pstack-models.json` exists, read it. Workspace `<project>/.dsh/pstack-models.json` wins over user-wide `~/.dsh/pstack-models.json` when both exist, and `PSTACK_DSH_ROUTES` overrides both, so say which file you are updating.
 
-The active profile supplies the current `budget` and `routes`. Ask which profile to edit when the file holds several. A version-1 file has no profiles; treat its `budget` and `routes` as the `default` profile, and write version 2 on save. Keep every value the user chose. Keep the profiles you do not edit unchanged. Drop a role key this skill does not define, and say which keys you dropped. Otherwise start from the defaults in step 5.
+The active profile supplies the `budget` and `routes` for new sessions. A `/pstack-profile` pick overrides it for one session only. Ask which profile to edit when the file holds several. A version-1 file has no profiles; treat its `budget` and `routes` as the `default` profile, and write version 2 on save. Keep every value the user chose. Keep the profiles you do not edit unchanged. Drop a role key this skill does not define, and say which keys you dropped. Otherwise start from the defaults in step 5.
 
 ### 3. Ask for a budget
 
