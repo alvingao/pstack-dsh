@@ -122,8 +122,16 @@ test('a lookup scoped to the calling agent renders that session profile', async 
       small: { budget: 'small', routes: { 'swarm workers': { provider: 'ws', model: 'tiny', reasoning_effort: 'low' } } },
     },
   }))
-  const pick = args => ({ type: 'command/run', data: { name: 'pstack-profile', args } })
-  const session = { seq: 1, eventAt: seq => [pick(' small')][seq] }
+  let commandId = 0
+  const command = (name, args, kind = 'success') => {
+    commandId += 1
+    return [
+      { type: 'command/run', data: { commandId, name, args, source: { kind: 'user' } } },
+      { type: 'command/done', data: { commandId, kind } },
+    ]
+  }
+  const log = [command('pstack-profile', ' small'), command('pstack-profile', ' huge', 'error')].flat()
+  const session = { seq: log.length, eventAt: seq => log[seq] }
   await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, async () => {
     const plain = await provider.get(skill, { cwd: workspace })
     assert.match(plain.content, /Active profile: `large`\./)
@@ -133,6 +141,7 @@ test('a lookup scoped to the calling agent renders that session profile', async 
     assert.match(scoped.content, /Chosen for this session only\. Other sessions use `large`\./)
     assert.match(scoped.content, /ws\/tiny at effort low/)
     assert.doesNotMatch(scoped.content, /ws\/big/)
+    assert.doesNotMatch(scoped.content, /huge/)
     const noSession = await provider.get(skill, { cwd: workspace, scope: {} })
     assert.equal(noSession.content, plain.content)
   })

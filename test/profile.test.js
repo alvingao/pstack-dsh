@@ -8,18 +8,40 @@ import { parseProfileArgument, readSessionProfile } from '../lib/mode.js'
 import { renderRoutes } from '../lib/routes.js'
 import { withEnv } from './helpers/env.js'
 
+let commandSeq = 0
+
+/** The `command/run` DSH logs before a command handler runs. */
+function commandRun(name, args) {
+  commandSeq += 1
+  return { type: 'command/run', data: { commandId: `cmd-${commandSeq}`, name, args, source: { kind: 'user' } } }
+}
+
+/** The `command/done` DSH logs with the handler's `kind` after it settles. */
+function commandDone(run, kind) {
+  return { type: 'command/done', data: { commandId: run.data.commandId, kind } }
+}
+
+/** One settled command as DSH logs it: the run, then its done. */
+function command(name, args, kind = 'success') {
+  const run = commandRun(name, args)
+  return [run, commandDone(run, kind)]
+}
+
+const pick = (args, kind) => command('pstack-profile', args, kind)
+/** A pick whose handler has not settled yet, so DSH has not logged its `command/done`. */
+const pendingPick = args => commandRun('pstack-profile', args)
+const mode = args => command('pstack-mode', args)
+const other = { type: 'user/message', data: {} }
+
 function sessionWith(events) {
+  const log = events.flat()
   return {
-    seq: events.length,
+    seq: log.length,
     eventAt(seq) {
-      return events[seq]
+      return log[seq]
     },
   }
 }
-
-const pick = args => ({ type: 'command/run', data: { name: 'pstack-profile', args } })
-const mode = args => ({ type: 'command/run', data: { name: 'pstack-mode', args } })
-const other = { type: 'user/message', data: {} }
 
 const LARGE = { budget: 'large', routes: { 'bug-fix': { provider: 'p', model: 'big', reasoning_effort: 'max' } } }
 const SMALL = { budget: 'small', routes: { 'bug-fix': { provider: 'p', model: 'tiny', reasoning_effort: 'low' } } }
@@ -76,7 +98,7 @@ test('parses the profile command grammar without lowering names', () => {
   assert.equal(parseProfileArgument(' a b'), undefined)
 })
 
-test('the last profile pick wins and status leaves it alone', () => {
+test('the last settled profile pick wins and status leaves it alone', () => {
   assert.equal(readSessionProfile(undefined), undefined)
   assert.equal(readSessionProfile(sessionWith([])), undefined)
   assert.equal(readSessionProfile(sessionWith([pick(' small')])), 'small')
@@ -84,12 +106,27 @@ test('the last profile pick wins and status leaves it alone', () => {
   assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' status'), pick('')])), 'small')
 })
 
-test('off clears the pick, other commands do not count, and a usage error keeps the earlier pick', () => {
+test('a pick that settled error, by an unknown name or an unreadable file, is not a pick and keeps the earlier one', () => {
+  assert.equal(readSessionProfile(sessionWith([pick(' huge', 'error')])), undefined)
+  assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' huge', 'error')])), 'small')
+  assert.equal(readSessionProfile(sessionWith([pick(' large'), pick(' small', 'error')])), 'large')
+  assert.equal(readSessionProfile(sessionWith([pick(' huge', 'error'), pick(' small')])), 'small')
+  assert.equal(readSessionProfile(sessionWith([pick(' a b', 'error')])), undefined)
+  assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' a b', 'error')])), 'small')
+})
+
+test('a run whose handler has not settled yet does not count', () => {
+  assert.equal(readSessionProfile(sessionWith([pendingPick(' large')])), undefined)
+  assert.equal(readSessionProfile(sessionWith([pick(' small'), pendingPick(' large')])), 'small')
+  assert.equal(readSessionProfile(sessionWith([pick(' small'), pendingPick(' status')])), 'small')
+  assert.equal(readSessionProfile(sessionWith([pick(' small'), pendingPick(' off')])), 'small')
+})
+
+test('off clears the pick once it settles, and other commands do not count', () => {
   assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' off')])), undefined)
   assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' off'), pick(' status')])), undefined)
+  assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' off', 'error')])), 'small')
   assert.equal(readSessionProfile(sessionWith([mode(' on'), other])), undefined)
-  assert.equal(readSessionProfile(sessionWith([pick(' a b')])), undefined)
-  assert.equal(readSessionProfile(sessionWith([pick(' small'), pick(' a b')])), 'small')
 })
 
 test('a profile pick keeps its case', () => {
@@ -164,6 +201,13 @@ test('an unreadable file keeps its text whatever the session profile', () => {
   assert.equal(renderRoutes(file, 'small'), renderRoutes(file))
 })
 
+test('a rejected name never reaches the rendered routes', t => {
+  const file = routesFileFor(t, { version: 2, activeProfile: 'large', profiles: { large: LARGE, small: SMALL } })
+  const text = renderRoutes(file, readSessionProfile(sessionWith([pick(' small'), pick(' huge', 'error')])))
+  assert.match(text, /Active profile: `small`\./)
+  assert.doesNotMatch(text, /huge/)
+})
+
 test('the registered pstack-profile command picks, reports, and clears the session profile', async t => {
   const { env, workspace } = workspaceWith(t)
   const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
@@ -189,6 +233,19 @@ test('status reports the file while the session has no pick', async t => {
     const bare = command.handler({ agent: agentWith([]), rawInput: '' })
     assert.equal(bare.text, "This session follows the file's active profile (large).")
     assert.equal(command.handler({ agent: agentWith([pick(' off')]), rawInput: ' status' }).text, bare.text)
+  })
+})
+
+test('status skips its own pending run and never reports a rejected pick', async t => {
+  const { env, workspace } = workspaceWith(t)
+  const command = pluginWith(() => ({ get: () => workspace })).commands['pstack-profile']
+  await withEnv(env, () => {
+    const afterRejection = command.handler({ agent: agentWith([pick(' small'), pick(' huge', 'error'), pendingPick(' status')]), rawInput: ' status' })
+    assert.equal(afterRejection.kind, 'success')
+    assert.equal(afterRejection.text, 'pstack profile for this session: small.')
+    const onlyRejected = command.handler({ agent: agentWith([pick(' huge', 'error'), pendingPick(' status')]), rawInput: ' status' })
+    assert.equal(onlyRejected.kind, 'success')
+    assert.equal(onlyRejected.text, "This session follows the file's active profile (large).")
   })
 })
 
@@ -240,12 +297,12 @@ test('the command resolves the route file from the session header cwd when the w
   })
 })
 
-test('the sticky-mode reminder renders the session profile', async t => {
+test('the sticky-mode reminder renders the session profile, never a rejected one', async t => {
   const { env, workspace } = workspaceWith(t)
   const { preStep } = pluginWith(() => ({ get: () => workspace }))
   await withEnv(env, async () => {
     const decision = await preStep(
-      { agent: agentWith([mode(' on'), pick(' small')]), step: 1, signal: { aborted: false } },
+      { agent: agentWith([mode(' on'), pick(' small'), pick(' huge', 'error')]), step: 1, signal: { aborted: false } },
       async () => ({ kind: 'accept', messages: [] }),
     )
     const text = decision.messages.at(-1).content[0].text
@@ -253,5 +310,6 @@ test('the sticky-mode reminder renders the session profile', async t => {
     assert.match(text, /Chosen for this session only\. Other sessions use `large`\./)
     assert.match(text, /p\/tiny/)
     assert.doesNotMatch(text, /p\/big/)
+    assert.doesNotMatch(text, /huge/)
   })
 })
