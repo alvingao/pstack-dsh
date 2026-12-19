@@ -32,7 +32,6 @@ function routesFileFor(t, config) {
   return file
 }
 
-/** Apply the plugin and keep every registered command by name and the pre-step hook. */
 function pluginWith(getWorkingDirectory) {
   const state = { commands: {}, preStep: undefined }
   apply({
@@ -51,7 +50,6 @@ function pluginWith(getWorkingDirectory) {
   return state
 }
 
-/** A temp workspace with a route file (`large` active beside `small` by default, `null` for none) under a home with no file. */
 function workspaceWith(t, config = { version: 2, activeProfile: 'large', profiles: { large: LARGE, small: SMALL } }) {
   const home = mkdtempSync(join(tmpdir(), 'pstack-profile-home-'))
   const workspace = mkdtempSync(join(tmpdir(), 'pstack-profile-workspace-'))

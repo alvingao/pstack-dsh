@@ -185,7 +185,8 @@ function installModelsApi(ctx) {
 }
 
 /**
- * Mount the pstack skill provider, the sticky mode toggle, and the models API.
+ * Mount the pstack skill provider, the sticky mode toggle, the session profile
+ * command, and the models API.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
