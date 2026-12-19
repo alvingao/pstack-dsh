@@ -38,6 +38,7 @@ test('GET with no cwd uses the user-wide file and reports a missing file as empt
       path: join(home, '.dsh', 'pstack-models.json'),
       exists: false,
       readable: false,
+      readFailed: false,
       error: null,
       activeProfile: null,
       profiles: [],
@@ -77,6 +78,7 @@ test('a project file wins over the user file and exposes only addressable profil
     assert.equal(response.body.path, projectFile)
     assert.equal(response.body.exists, true)
     assert.equal(response.body.readable, true)
+    assert.equal(response.body.readFailed, false)
     assert.equal(response.body.error, null)
     assert.equal(response.body.activeProfile, 'Large')
     assert.deepEqual(response.body.profiles, ['Large', 'profile 2'])
@@ -123,7 +125,7 @@ test('an env override wins over both files, including a missing override path', 
   })
 })
 
-test('malformed and unreadable files return 200 with flags and the read error', async t => {
+test('a malformed file returns 200 with readFailed false and the parse error', async t => {
   const { home, workspace } = tempHomes(t)
   const projectFile = join(workspace, '.dsh', 'pstack-models.json')
   mkdirSync(join(workspace, '.dsh'), { recursive: true })
@@ -134,10 +136,52 @@ test('malformed and unreadable files return 200 with flags and the read error', 
     assert.equal(response.body.path, projectFile)
     assert.equal(response.body.exists, true)
     assert.equal(response.body.readable, false)
+    assert.equal(response.body.readFailed, false)
     assert.match(response.body.error, /malformed pstack-models\.json/)
     assert.equal(response.body.activeProfile, null)
     assert.deepEqual(response.body.profiles, [])
   })
+})
+
+test('an unreadable existing route file returns readFailed true and keeps the read error', async t => {
+  const { home, workspace } = tempHomes(t)
+  const projectFile = join(workspace, '.dsh', 'pstack-models.json')
+  mkdirSync(projectFile, { recursive: true })
+  await withEnv({ PSTACK_DSH_ROUTES: undefined, HOME: home }, () => {
+    const response = request(`/pstack/api/session-options?cwd=${encodeURIComponent(workspace)}`)
+    assert.equal(response.status, 200)
+    assert.equal(response.body.path, projectFile)
+    assert.equal(response.body.exists, true)
+    assert.equal(response.body.readable, false)
+    assert.equal(response.body.readFailed, true)
+    assert.match(response.body.error, /^cannot read file:/)
+    assert.equal(response.body.activeProfile, null)
+    assert.deepEqual(response.body.profiles, [])
+  })
+})
+
+test('an explicit unreadable read result stays marked in the options payload', () => {
+  const response = handleSessionOptionsApi(
+    { method: 'GET', url: '/pstack/api/session-options' },
+    {
+      routesFile: () => '/work/.dsh/pstack-models.json',
+      readConfig: () => ({
+        exists: true,
+        config: null,
+        sourceVersion: null,
+        error: 'cannot read file: EACCES: permission denied',
+        readFailed: true,
+      }),
+    },
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.body.path, '/work/.dsh/pstack-models.json')
+  assert.equal(response.body.exists, true)
+  assert.equal(response.body.readable, false)
+  assert.equal(response.body.readFailed, true)
+  assert.equal(response.body.error, 'cannot read file: EACCES: permission denied')
+  assert.equal(response.body.activeProfile, null)
+  assert.deepEqual(response.body.profiles, [])
 })
 
 test('activeProfile is null unless it is an own key of the parsed profiles', async t => {

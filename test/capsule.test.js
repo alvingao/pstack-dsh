@@ -199,7 +199,8 @@ test('profile select sends the picked name or follow, stays controlled by projec
   })
   await page.settle()
   const selectNode = select(page)
-  selectNode.props.onChange({ target: { value: 'small' } })
+  const smallValue = choices(selectNode).find(choice => choice.label === 'small').value
+  selectNode.props.onChange({ target: { value: smallValue } })
   assert.deepEqual(calls, ['/pstack-profile small'])
   assert.deepEqual(JSON.parse(JSON.stringify(page.remoteCalls[0])), ['session-1', '/pstack-profile small', []])
   await page.settle()
@@ -305,16 +306,19 @@ test('no usable profiles shows a focusable Not configured button that reveals he
   assert.equal(help(page), undefined)
 
   const beforeClick = page.fetchCalls.length
+  hintButton(page).props.onMouseEnter()
+  hintButton(page).props.onFocus()
   hintButton(page).props.onClick()
   await page.settle()
   assert.match(textOf(help(page)), /pstack Configure page/)
-  assert.equal(page.fetchCalls.length, beforeClick + 1)
+  assert.equal(page.fetchCalls.length, beforeClick + 2, 'focus and click refresh options')
   hintButton(page).props.onMouseLeave()
   await page.settle()
   assert.ok(help(page), 'a click pins the help until clicked again')
   hintButton(page).props.onClick()
   await page.settle()
-  assert.equal(help(page), undefined)
+  assert.equal(help(page), undefined, 'the second click closes the help while focus stays')
+  assert.equal(hintButton(page).props['aria-expanded'], false)
 
   modeButton(page).props.onClick()
   await page.settle()
@@ -470,6 +474,289 @@ test('unmounting or changing session ignores late command results and clears con
   second.resolve({ ok: true, value: { commandId: 'late', result: { kind: 'success' } } })
   await page.settle()
   assert.equal(page.fetchCalls.length, before)
+})
+
+test('a late result from a previous session generation does not touch the returned session', async () => {
+  const first = deferred()
+  const second = deferred()
+  const page = mountCapsule({
+    fetch: response(options()),
+    execute: () => first.promise,
+  })
+  await page.settle()
+  modeButton(page).props.onClick()
+  await page.settle()
+  assert.equal(modeButton(page).props.disabled, true)
+
+  page.state.sessions.byId['session-2'] = { cwd: '/other' }
+  page.setProps({ sessionId: 'session-2' })
+  await page.settle()
+  assert.equal(modeButton(page).props.disabled, false, 'a new session resets in-flight state')
+  page.setProps({ sessionId: 'session-1' })
+  await page.settle()
+  assert.equal(modeButton(page).props.disabled, false, 'the returned session starts idle')
+  const fetchesBeforeNewCommand = page.fetchCalls.length
+
+  page.setExecute(() => second.promise)
+  modeButton(page).props.onClick()
+  await page.settle()
+  assert.equal(modeButton(page).props.disabled, true, 'the new command in the returned session is pending')
+  assert.equal(select(page).props.disabled, true)
+
+  first.reject(new Error('old session failed'))
+  await page.settle()
+  assert.equal(root(page).props.title, undefined, 'the old rejection gives no error to the new generation')
+  assert.equal(root(page).props.className, 'pstack-capsule')
+  assert.equal(page.timers.size, 0)
+  assert.equal(modeButton(page).props.disabled, true, 'the old finally does not unlock the new command')
+  assert.equal(select(page).props.disabled, true)
+  assert.equal(page.fetchCalls.length, fetchesBeforeNewCommand, 'the stale settlement triggers no refresh')
+
+  second.resolve({ ok: true, value: { commandId: 'new', result: { kind: 'success' } } })
+  await page.settle()
+  assert.equal(modeButton(page).props.disabled, false)
+  assert.equal(page.fetchCalls.length, fetchesBeforeNewCommand + 1)
+})
+
+test('every settled command attempt refreshes options on every outcome', async () => {
+  const cases = [
+    {
+      name: 'success',
+      run: () => ({ ok: true, value: { commandId: 'c', result: { kind: 'success' } } }),
+      error: null,
+    },
+    {
+      name: 'handler error',
+      run: () => ({ ok: true, value: { commandId: 'c', result: { kind: 'error', text: 'handler refused' } } }),
+      error: null,
+    },
+    { name: 'rpc rejection', run: () => Promise.reject(new Error('rpc down')), error: 'rpc down' },
+    {
+      name: 'not ok',
+      run: () => ({ ok: false, error: { code: 'DENIED', message: 'not allowed' } }),
+      error: 'not allowed',
+    },
+    { name: 'missing value', run: () => ({ ok: true }), error: 'The command did not run.' },
+    {
+      name: 'unknown result',
+      run: () => ({ ok: true, value: { commandId: 'c', result: { kind: 'pending' } } }),
+      error: 'The command did not run.',
+    },
+    { name: 'malformed result', run: () => null, error: 'command failed' },
+    {
+      name: 'thrown dispatch',
+      run: () => { throw new Error('dispatch threw') },
+      error: 'dispatch threw',
+    },
+  ]
+  for (const testCase of cases) {
+    const page = mountCapsule({
+      fetch: response(options()),
+      execute: () => testCase.run(),
+    })
+    await page.settle()
+    modeButton(page).props.onClick()
+    await page.settle()
+    assert.equal(page.fetchCalls.length, 2, `${testCase.name} refreshes options`)
+    assert.equal(modeButton(page).props.disabled, false, `${testCase.name} releases busy`)
+    const capsule = root(page)
+    if (testCase.error === null) {
+      assert.equal(capsule.props.className, 'pstack-capsule', `${testCase.name} has a Chat row`)
+      assert.equal(capsule.props.title, undefined, `${testCase.name} shows no capsule error`)
+      assert.equal(page.timers.size, 0, `${testCase.name} sets no error timer`)
+    } else {
+      assert.match(capsule.props.className, /pstack-capsule-error/, `${testCase.name} shows a capsule error`)
+      assert.equal(capsule.props.title, testCase.error, `${testCase.name} names the failure`)
+      assert.equal(page.timers.size, 1, `${testCase.name} sets one error timer`)
+    }
+    page.unmount()
+  }
+})
+
+test('the workingDirectory projection wins over the session header cwd, with header fallback', async () => {
+  const page = mountCapsule({ cwd: '/header', workingDirectory: '/projected', fetch: response(options()) })
+  await page.settle()
+  assert.equal(page.fetchCalls.length, 1)
+  assert.equal(page.fetchCalls[0][0], `/pstack/api/session-options?cwd=${encodeURIComponent('/projected')}`)
+
+  page.setWorkingDirectory(null)
+  await page.settle()
+  assert.equal(page.fetchCalls.length, 2)
+  assert.equal(page.fetchCalls[1][0], `/pstack/api/session-options?cwd=${encodeURIComponent('/header')}`)
+
+  page.setWorkingDirectory('')
+  await page.settle()
+  assert.equal(page.fetchCalls.length, 2)
+  assert.equal(page.fetchCalls[1][0], `/pstack/api/session-options?cwd=${encodeURIComponent('/header')}`)
+
+  page.setWorkingDirectory('/projected-2')
+  await page.settle()
+  assert.equal(page.fetchCalls.length, 3)
+  assert.equal(page.fetchCalls[2][0], `/pstack/api/session-options?cwd=${encodeURIComponent('/projected-2')}`)
+
+  page.state.sessions.byId['session-1'].cwd = '/header-2'
+  page.render()
+  await page.settle()
+  assert.equal(page.fetchCalls.length, 3, 'the projection keeps precedence over a header cwd change')
+  assert.equal(page.fetchCalls[2][0], `/pstack/api/session-options?cwd=${encodeURIComponent('/projected-2')}`)
+
+  page.setWorkingDirectory(undefined)
+  await page.settle()
+  assert.equal(page.fetchCalls.length, 4)
+  assert.equal(page.fetchCalls[3][0], `/pstack/api/session-options?cwd=${encodeURIComponent('/header-2')}`)
+})
+
+test('an existing unreadable route file shows Unavailable with its error while malformed stays Not configured', async () => {
+  const unreadable = mountCapsule({
+    fetch: response(options({
+      exists: true,
+      readable: false,
+      readFailed: true,
+      error: 'cannot read file: EACCES: permission denied',
+      activeProfile: null,
+      profiles: [],
+    })),
+  })
+  await unreadable.settle()
+  assert.equal(select(unreadable), undefined)
+  assert.equal(textOf(hintButton(unreadable)), 'Unavailable')
+  assert.match(hintButton(unreadable).props.title, /Could not read the pstack profile options/)
+  assert.match(hintButton(unreadable).props.title, /cannot read file: EACCES: permission denied/)
+  hintButton(unreadable).props.onMouseEnter()
+  await unreadable.settle()
+  assert.match(textOf(help(unreadable)), /cannot read file: EACCES: permission denied/)
+
+  const malformed = mountCapsule({
+    fetch: response(options({
+      exists: true,
+      readable: false,
+      readFailed: false,
+      error: 'malformed pstack-models.json: unexpected token',
+      activeProfile: null,
+      profiles: [],
+    })),
+  })
+  await malformed.settle()
+  assert.equal(textOf(hintButton(malformed)), 'Not configured')
+  assert.match(hintButton(malformed).props.title, /\/setup-pstack/)
+  assert.doesNotMatch(hintButton(malformed).props.title, /malformed/)
+
+  const absent = mountCapsule({
+    fetch: response(options({
+      exists: false,
+      readable: false,
+      readFailed: false,
+      error: null,
+      activeProfile: null,
+      profiles: [],
+    })),
+  })
+  await absent.settle()
+  assert.equal(textOf(hintButton(absent)), 'Not configured')
+
+  const invalidFlag = mountCapsule({
+    fetch: response({ ...options({ profiles: [] }), readFailed: 'yes' }),
+  })
+  await invalidFlag.settle()
+  assert.equal(textOf(hintButton(invalidFlag)), 'Unavailable')
+  assert.match(hintButton(invalidFlag).props.title, /invalid session options readFailed/)
+})
+
+test('real NUL-prefixed profile names keep unique option values and send their own names', async () => {
+  const calls = []
+  const names = ['\u0000follow-file-default', '\u0000missing-profile', 'plain']
+  const page = mountCapsule({
+    projection: { mode: 'off', pickedProfile: '\u0000follow-file-default' },
+    fetch: response(options({ activeProfile: 'plain', profiles: names })),
+    execute: async (_sessionId, line) => {
+      calls.push(line)
+      return { ok: true, value: { commandId: 'c', result: { kind: 'success' } } }
+    },
+  })
+  await page.settle()
+  const selectNode = select(page)
+  const list = choices(selectNode)
+  assert.equal(new Set(list.map(choice => choice.value)).size, list.length, 'option values are unique')
+  assert.equal(new Set(list.map(choice => choice.label)).size, list.length, 'option labels are unique')
+  assert.equal(list[0].label, 'Follow file default (plain)')
+  const followOption = list[0]
+  const followName = list.find(choice => choice.label === '\u0000follow-file-default')
+  const missingName = list.find(choice => choice.label === '\u0000missing-profile')
+  assert.ok(followName)
+  assert.ok(missingName)
+  assert.notEqual(followName.value, followOption.value)
+  assert.notEqual(missingName.value, followOption.value)
+  assert.equal(selectNode.props.value, followName.value, 'the NUL-prefixed pick keeps its own option')
+  assert.equal(selectNode.props.title, '\u0000follow-file-default')
+
+  selectNode.props.onChange({ target: { value: followName.value } })
+  await page.settle()
+  select(page).props.onChange({ target: { value: missingName.value } })
+  await page.settle()
+  select(page).props.onChange({ target: { value: choices(select(page))[0].value } })
+  await page.settle()
+  assert.deepEqual(calls, [
+    '/pstack-profile \u0000follow-file-default',
+    '/pstack-profile \u0000missing-profile',
+    '/pstack-profile off',
+  ])
+})
+
+test('a click-pinned help closes on blur, an outside pointerdown, and Escape, and cleans up listeners', async () => {
+  const page = mountCapsule({
+    fetch: response(options({ exists: false, readable: false, readFailed: false, activeProfile: null, profiles: [] })),
+  })
+  await page.settle()
+  assert.equal(page.documentListenerCount('pointerdown'), 0)
+  assert.equal(page.documentListenerCount('keydown'), 0)
+
+  hintButton(page).props.onMouseEnter()
+  hintButton(page).props.onFocus()
+  hintButton(page).props.onClick()
+  await page.settle()
+  assert.ok(help(page))
+  assert.equal(page.documentListenerCount('pointerdown'), 1)
+  assert.equal(page.documentListenerCount('keydown'), 1)
+  hintButton(page).props.onMouseLeave()
+  await page.settle()
+  assert.ok(help(page), 'the pointer can leave while the clicked hint stays open')
+  hintButton(page).props.onBlur()
+  await page.settle()
+  assert.equal(help(page), undefined, 'blur closes the click-pinned help')
+  assert.equal(page.documentListenerCount('pointerdown'), 0)
+  assert.equal(page.documentListenerCount('keydown'), 0)
+
+  hintButton(page).props.onFocus()
+  hintButton(page).props.onClick()
+  await page.settle()
+  page.fireDocumentPointerDown(hintButton(page).__element)
+  await page.settle()
+  assert.ok(help(page), 'a pointerdown inside the hint does not dismiss it')
+  page.fireDocumentPointerDown({})
+  await page.settle()
+  assert.equal(help(page), undefined, 'an outside pointerdown closes the click-pinned help')
+
+  hintButton(page).props.onBlur()
+  hintButton(page).props.onFocus()
+  hintButton(page).props.onClick()
+  await page.settle()
+  assert.ok(help(page))
+  page.fireDocumentKeyDown('Enter')
+  await page.settle()
+  assert.ok(help(page), 'another key leaves the help open')
+  page.fireDocumentKeyDown('Escape')
+  await page.settle()
+  assert.equal(help(page), undefined, 'Escape closes the click-pinned help')
+
+  hintButton(page).props.onBlur()
+  hintButton(page).props.onFocus()
+  hintButton(page).props.onClick()
+  await page.settle()
+  assert.ok(help(page))
+  page.unmount()
+  assert.equal(page.documentListenerCount('pointerdown'), 0)
+  assert.equal(page.documentListenerCount('keydown'), 0)
+  assert.equal(page.windowListenerCount('focus'), 0)
 })
 
 test('the package manifest injects both client services that provide remote commands', () => {
