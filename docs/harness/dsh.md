@@ -90,7 +90,7 @@ When a step needs one of these, write one line, `Skipped on DSH: <step>. <reason
 
 | Cursor feature | DSH handling |
 | --- | --- |
-| Bugbot | Absent on DSH. For non-trivial PRs, `skills/poteto-mode/playbooks/opening-a-pr.md` replaces it with a flat root-led pre-PR adversarial review-fix loop (blinded `interrogate reviewers` seats plus a fresh fixer on verified `P0` or `P1` findings, capped at 2 to 3 rounds). Triage ordinary GitHub review threads with `gh`. |
+| Bugbot | Absent on DSH. For non-trivial PRs, `skills/poteto-mode/playbooks/opening-a-pr.md` replaces it with a flat root-led blinded adversarial review-fix loop (blinded `interrogate reviewers` seats plus a fresh fixer on verified `P0` or `P1` findings, capped at 2 to 3 rounds). The loop runs on the early open PR after cleanup for all non-trivial PRs, before reporting ready (or before code-ready in Autopilot-full and Autopilot-stack). Triage ordinary GitHub review threads with `gh`. |
 | Cursor Automations, routines, `api2.cursor.sh` webhooks | Skip. DSH scheduled tasks are a different mechanism and are not set up by pstack. |
 | Custom Modes | Use `/pstack-mode on` for per-session sticky mode. |
 | Cursor cloud agents | Use a `git worktree` with `subagent`. |

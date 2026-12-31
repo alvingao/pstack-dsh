@@ -75,3 +75,73 @@ test('scripts/check-skills.js reports the bundled skill count', () => {
   const output = execFileSync(process.execPath, [join(root, 'scripts', 'check-skills.js')], { encoding: 'utf8' })
   assert.equal(output.trim(), 'ok: 61 skills')
 })
+
+test('PR opening precedes blind review before ready or code-ready', () => {
+  const relFiles = [
+    'skills/poteto-mode/playbooks/opening-a-pr.md',
+    'skills/poteto-mode/playbooks/autopilot-full.md',
+    'skills/poteto-mode/SKILL.md',
+    'skills/poteto-mode/playbooks/feature.md',
+    'skills/poteto-mode/playbooks/bug-fix.md',
+    'skills/poteto-mode/playbooks/autonomous-run.md',
+    'index.js',
+  ]
+  const texts = Object.fromEntries(relFiles.map(rel => [rel, readFileSync(join(root, rel), 'utf8')]))
+  for (const rel of relFiles) {
+    assert.doesNotMatch(texts[rel], /pre-PR/, rel)
+  }
+
+  const canonicalLoop = 'blinded adversarial review-fix loop'
+  for (const rel of [
+    'skills/poteto-mode/playbooks/opening-a-pr.md',
+    'skills/poteto-mode/playbooks/autopilot-full.md',
+    'skills/poteto-mode/playbooks/autonomous-run.md',
+    'skills/poteto-mode/SKILL.md',
+    'index.js',
+  ]) {
+    assert.ok(texts[rel].includes(canonicalLoop), `${rel} must use canonical loop name`)
+  }
+
+  const opening = texts['skills/poteto-mode/playbooks/opening-a-pr.md']
+  const autopilot = texts['skills/poteto-mode/playbooks/autopilot-full.md']
+
+  assert.doesNotMatch(autopilot, /does not duplicate/)
+  assert.doesNotMatch(opening, /Skip it[^\n]*Autopilot-full/)
+  assert.doesNotMatch(opening, /Run this loop before opening/)
+
+  const cleanupHeading = opening.indexOf('#### Worktree, commits, and separated cleanup')
+  const openHeading = opening.indexOf('#### PR metadata and early open')
+  const loopHeading = opening.indexOf('#### DSH blinded adversarial review-fix loop')
+  assert.ok(cleanupHeading !== -1 && openHeading !== -1 && loopHeading !== -1, 'expected all three section headings')
+  assert.ok(cleanupHeading < openHeading && openHeading < loopHeading, 'sections must run cleanup, open PR, then loop')
+
+  const loopIntro = opening.slice(loopHeading).split('**Flat root orchestration.**')[0]
+  assert.match(loopIntro, /after the cleanup passes/i)
+  assert.match(loopIntro, /after opening the PR/i)
+  assert.match(loopIntro, /before reporting the PR ready to the operator/i)
+  assert.match(loopIntro, /open non-trivial PR/i)
+
+  const stepThree = opening.split('3. **Bounded convergence and stop-the-line.**')[1] || ''
+  assert.match(stepThree, /update the PR body/i)
+  assert.match(stepThree, /report the PR ready to the operator/i)
+  assert.match(stepThree, /leave the (?:early )?PR open/i)
+  assert.doesNotMatch(stepThree, /Do not open the PR/)
+  assert.doesNotMatch(opening, /before the PR opens or is reported code-ready/)
+
+  assert.match(opening, /draft: false/)
+  assert.match(opening, /blind review is pending/i)
+
+  const stepTwo = autopilot.split('\n3. **')[0]
+  const cleanupPos = stepTwo.indexOf('Run the cleanup passes')
+  const loopPos = stepTwo.indexOf(canonicalLoop, cleanupPos)
+  const reportMatch = /report\w*\s+(?:the\s+)?code-ready\s+(?:head|SHA)/i.exec(stepTwo)
+  assert.ok(cleanupPos !== -1, 'expected cleanup passes in step 2')
+  assert.ok(loopPos !== -1, 'expected blinded adversarial review-fix loop after cleanup in step 2')
+  assert.ok(reportMatch, 'expected code-ready report in step 2')
+  assert.ok(cleanupPos < loopPos, 'cleanup passes must precede the blind review loop')
+  assert.ok(loopPos < reportMatch.index, 'blind review loop must precede the code-ready report')
+
+  assert.match(autopilot, /blind reviewers never (?:receive|get)[^\n.]*self-proof reports[^\n.]*verification receipts/i)
+  assert.match(autopilot, /stop only that PR lane[\s\S]{0,600}other PR lanes continue/i)
+  assert.match(opening, /For Autopilot-full[^\n]*same loop on the early PR after the cleanup passes[^\n]*eligible for code-ready/i)
+})
