@@ -22,7 +22,7 @@ pstack 是 poteto 为编码智能体打造的工程方法论。本插件把它�
 - 子代理使用 `subagent`；没有 `subagent_type`、`readonly`、`run_in_background` 或 `environment` 字段。
 - 隔离使用 `git worktree`，不再有 Cursor cloud agents。
 - 模型角色使用精确的 `provider`/`model`/`reasoning_effort` 路由；`inherit-parent` 表示三项都不传。
-- Bugbot 在非琐碎 PR 中由 `skills/poteto-mode/playbooks/opening-a-pr.md` 的根会话扁平对抗评审修复循环替代，`/deslop` 作为 DSH 内置技能提供，`/loop` 对应 `create_goal` 与 `schedule_create`；其余 Cursor 独有功能（如 Automations）会写一行 `Skipped on DSH: <step>. <reason>.` 后跳过。
+- Bugbot 在非琐碎 PR 中由 `skills/poteto-mode/playbooks/opening-a-pr.md` 的根会话扁平对抗评审修复循环替代，普通 PR 在开 PR 前运行，Autopilot-full 和 Autopilot-stack 在提前打开的非草稿 PR 上、cleanup 之后、报告 code-ready 之前运行，`/deslop` 作为 DSH 内置技能提供，`/loop` 对应 `create_goal` 与 `schedule_create`；其余 Cursor 独有功能（如 Automations）会写一行 `Skipped on DSH: <step>. <reason>.` 后跳过。
 
 ## 限制
 
