@@ -87,9 +87,8 @@ test('PR opening precedes blind review before ready or code-ready', () => {
     'index.js',
   ]
   const texts = Object.fromEntries(relFiles.map(rel => [rel, readFileSync(join(root, rel), 'utf8')]))
-  const legacyPattern = new RegExp('pre-' + 'PR')
   for (const rel of relFiles) {
-    assert.doesNotMatch(texts[rel], legacyPattern, rel)
+    assert.doesNotMatch(texts[rel], /pre-PR/, rel)
   }
 
   const canonicalLoop = 'blinded adversarial review-fix loop'
@@ -118,7 +117,7 @@ test('PR opening precedes blind review before ready or code-ready', () => {
 
   const loopIntro = opening.slice(loopHeading).split('**Flat root orchestration.**')[0]
   assert.match(loopIntro, /after the cleanup passes/i)
-  assert.match(loopIntro, /after the PR opens/i)
+  assert.match(loopIntro, /after opening the PR/i)
   assert.match(loopIntro, /before reporting the PR ready to the operator/i)
   assert.match(loopIntro, /open non-trivial PR/i)
 

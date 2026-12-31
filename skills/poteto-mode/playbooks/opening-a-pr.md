@@ -6,7 +6,7 @@ Invoked at the end of every other playbook.
 
 Work from a git worktree off trunk, and keep unrelated work out of it. Enter the root session's worktree with `enter_worktree` and leave it with `exit_worktree`; both come from the optional DSH worktree bundle, and children inherit that directory. When the profile has no such tool, create the root worktree on a new branch with `git worktree add -b <branch> .agents/worktrees/<name> <trunk-ref>` under the session workspace, create `.agents/worktrees/.gitignore` with `*` first when the pool is new, and work only with absolute paths inside it and `bash(workdir="<path>")`. The session directory does not move, so report that the write boundary did not move. The root session must work in a worktree before it writes or runs live verification. A worker worktree created under the main checkout does not put the root session in a worktree. The operator's main checkout is read-only except for the worktree pool `.agents/worktrees/` and the repository's git metadata. pstack refuses `enter_worktree` while another live session in this DSH host has a working directory inside the target. pstack also refuses while another live session has an `enter_worktree` call for the same target in flight. The guarantee does not cover `bash(workdir=...)`, absolute paths, or a manual `git worktree add`. It also does not cover a worktree that DSH creates outside `enter_worktree`, such as a new-session worktree request. The caller and its own subagents count as one owner. On a refusal, choose a new name and leave that checkout alone. Rebase into small, landable commits.
 
-Separate the three cleanup passes before review and push:
+Run the three cleanup passes before opening the PR, and rerun them on every fix-round head before pushing that fix:
 
 1. Run `/deslop` (`../../deslop/SKILL.md`) on code diffs to strip unjustified guards, dead fallbacks, out-of-scope edits, vacuous tests, hardcoded machine paths, and unverified doc claims.
 2. Run `/no-comments` (`../../no-comments/SKILL.md`) from the root lead when the diff adds or edits comments.
@@ -14,11 +14,19 @@ Separate the three cleanup passes before review and push:
 
 Run the applicable passes on every new head, not only before the first review. Repeat them after any fix round that changes the diff.
 
-#### DSH pre-PR adversarial review-fix loop
+#### PR metadata and early open
 
-Run this loop before opening any non-trivial PR on DSH, where automated Bugbot review is absent. Skip it only for trivial single-line or typo-only edits (state the skip reason in your reply).
+Title: `type(scope): subject`, naming a real symbol when one carries the change. Body: a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why`, `## What changed`, `## Scope`, `## Tradeoffs` (only rejected alternatives a reviewer would otherwise ask about), `## Blast Radius`, `## Verification`.
 
-For Autopilot-full (and Autopilot-stack, which runs Autopilot-full), the root lead runs this loop on the early PR that `playbooks/autopilot-full.md` already opened, after the cleanup passes and before the code-ready head is reported.
+After the cleanup passes pass on the committed head, push the branch and open the PR ready, never as draft. Opening before the blind review-fix loop lets CI run alongside it. Use the run's PR tool with `draft: false`, or `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the repository. The loop skips trivial single-line or typo-only edits, and trivial PRs also open ready here. Stack follow-ups by base branch. Opening a PR does not start a babysit.
+
+The initial PR body states only checks actually run at that head and notes blind review is pending. Before the final report, after loop convergence or a stated skip, re-check and update the PR body and review log against the final diff and the commands actually run. Never claim a check or review that did not run at that head.
+
+#### DSH blinded adversarial review-fix loop
+
+Run this loop from the root lead on each open non-trivial PR on DSH. Run it after the cleanup passes and after opening the PR, and before reporting the PR ready to the operator. Automated Bugbot review is absent on DSH. Skip it only for trivial single-line or typo-only edits (state the skip reason in your reply).
+
+For Autopilot-full (and Autopilot-stack, which runs Autopilot-full), the root lead runs the same loop on the early PR after the cleanup passes. Convergence makes the head eligible for code-ready once `playbooks/autopilot-full.md`'s remaining gates pass, such as rebase onto current trunk and repo checks on the committed head.
 
 **Flat root orchestration.** DSH caps `subagent` delegation depth at 1 (`remaining levels 0` inside a subagent). A build worker cannot spawn reviewers or fixers. It returns its branch and worktree to the root lead, and the root lead runs this loop directly.
 
@@ -36,18 +44,10 @@ For Autopilot-full (and Autopilot-stack, which runs Autopilot-full), the root le
    - Route the fixer to the `bug-fix` role or the `feature, refactoring` role. Escalate to the `judgment and prose` role after 2 consecutive failures on the same check per `../SKILL.md`.
    - **Laziness Protocol.** During fixes, prefer deleting or simplifying error-prone mechanisms over piling on brittle guards, wrapper scripts, or line-by-line prose-pinning tests (per `../../principle-laziness-protocol/SKILL.md`).
 3. **Bounded convergence and stop-the-line.**
-   - Re-run all repository checks and dispatch a fresh blinded reviewer pass over the updated diff.
+   - Rerun all repository checks, push the cleaned fix-round head to the open PR, and dispatch a fresh blinded reviewer pass over the updated diff.
    - Cap automatic review-fix loops at 2 to 3 rounds (default maximum 3 rounds).
-   - If the last allowed review round found a `P0` or `P1`, run the cleanup passes on the fixed head, then give it one fresh verification-only reviewer pass with at least two seats over the whole final diff before the PR opens or is reported code-ready. Triage the pass under step 2. If it confirms a new `P0` or `P1`, stop the line and report the blockers instead of dispatching a fixer. The pass looks for regressions in the fix and does not start another fix round. A repro script or the fixer's test does not replace this pass.
-   - When verified `P0` and `P1` counts reach 0, any final verification pass is done, and all checks pass, open the PR if it is not open yet. In Autopilot-full, where the early PR is already open, convergence makes the head eligible to report code-ready once the autopilot playbook's remaining gates pass, such as the rebase onto current trunk and repo checks on the committed head.
-   - If verified `P0` or `P1` blockers persist past the cap, stop the line. Do not open the PR if it is not open yet, and do not loop indefinitely. Report the unresolved blockers, repro commands, and attempted fixes to the human. In Autopilot-full, stop only that PR lane. Do not report code-ready for it, start step 4, or merge it. Leave the early PR open, record the blockers and attempted fixes in the decision log, and report to the operator while other PR lanes continue.
+   - If the last allowed review round found a `P0` or `P1`, run the cleanup passes on the fixed head, then give it one fresh verification-only reviewer pass with at least two seats over the whole final diff. Run this pass before the PR is reported ready to the operator or reported code-ready in Autopilot-full. Triage the pass under step 2. If it confirms a new `P0` or `P1`, stop the line and report the blockers instead of dispatching a fixer. The pass looks for regressions in the fix and does not start another fix round. A repro script or the fixer's test does not replace this pass.
+   - When verified `P0` and `P1` counts reach 0, any final verification pass is done, and all checks pass, update the PR body against the final diff. In non-Autopilot runs, report the PR ready to the operator. Do not merge without a merge grant or Shipping. In Autopilot-full, convergence makes the head eligible to report code-ready once the autopilot playbook's remaining gates pass.
+   - If verified `P0` or `P1` blockers persist past the cap, stop the loop and leave the PR open. Do not loop indefinitely. Do not report it ready to the operator or report it code-ready. Report the unresolved blockers, repro commands, and attempted fixes to the human. In Autopilot-full, stop only that PR lane. Do not report code-ready for it, start step 4, or merge it. Record the blockers and attempted fixes in the decision log, and report to the operator while other PR lanes continue.
 
 **Overnight integration.** For unattended or overnight execution, pair this loop with DSH's native `create_goal` so the root session continues across rounds until verified `P0` and `P1` counts reach 0 and all gates pass, or until it stops on a persistent blocker. Optionally use `workflow` for large multi-PR fan-out.
-
-#### PR metadata and ready state
-
-Title: `type(scope): subject`, naming a real symbol when one carries the change. Body: a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why`, `## What changed`, `## Scope`, `## Tradeoffs` (only rejected alternatives a reviewer would otherwise ask about), `## Blast Radius`, `## Verification`.
-
-Before opening, check the PR body and any review log against the final diff and the commands actually run. Before the final report, check it the same way. Do not claim a test or a review step that did not run at that head.
-
-Stack follow-ups by base branch. Open PRs ready, through the run's PR tool with `draft: false`. Without one, use `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the repository. Opening a PR does not start a babysit.

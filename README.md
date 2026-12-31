@@ -70,7 +70,7 @@ Read [docs/harness/dsh.md](docs/harness/dsh.md) for the full mapping. The essent
 | `Shell`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `AskQuestion` | `bash`, `read`, `write`, `edit`, `grep`, `glob`, `ask_user_question` |
 | Custom Modes | `/pstack-mode on` |
 | Cursor model slugs | DSH `provider`/`model`/`reasoning_effort` routes from `/setup-pstack` |
-| Bugbot | Replaced for non-trivial PRs by `opening-a-pr.md`'s flat root-led adversarial review-fix loop, run pre-PR for normal PRs and after cleanup on the early PR before code-ready for Autopilot-full and Autopilot-stack; triage GitHub review threads with `gh` |
+| Bugbot | Replaced for non-trivial PRs by `opening-a-pr.md`'s flat root-led blinded adversarial review-fix loop, run on the open PR after cleanup and before reporting ready (and before code-ready in Autopilot-full and Autopilot-stack); triage GitHub review threads with `gh` |
 | `cursor-team-kit` (`/deslop`, `control-ui`, `control-cli`) | `/deslop` ships as a bundled DSH skill; use the project's `verify-*` skill or real-surface checks for UI and CLI |
 | Automations, other Cursor-only features | Skipped with one line: `Skipped on DSH: <step>. <reason>.` (use `create_goal` and `schedule_create` for `/loop`) |
 

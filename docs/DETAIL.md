@@ -22,7 +22,7 @@ The plugin prepends a DeepSeek Harness header and the current role routes to eve
 - Subagents use `subagent`; there are no `subagent_type`, `readonly`, `run_in_background`, or `environment` fields.
 - Isolation uses `git worktree` instead of Cursor cloud agents.
 - Model roles use exact `provider`/`model`/`reasoning_effort` routes; `inherit-parent` omits them.
-- Bugbot is replaced for non-trivial PRs by `skills/poteto-mode/playbooks/opening-a-pr.md`'s flat root-led adversarial review-fix loop, run pre-PR for normal PRs and after cleanup on the early PR before code-ready for Autopilot-full and Autopilot-stack, `/deslop` ships as a bundled DSH skill, and `/loop` maps to `create_goal` and `schedule_create`. Remaining Cursor-only features (such as Automations) are skipped with one line: `Skipped on DSH: <step>. <reason>.`
+- Bugbot is replaced for non-trivial PRs by `skills/poteto-mode/playbooks/opening-a-pr.md`'s flat root-led blinded adversarial review-fix loop, run on the open PR after cleanup and before reporting ready (and before code-ready in Autopilot-full and Autopilot-stack), `/deslop` ships as a bundled DSH skill, and `/loop` maps to `create_goal` and `schedule_create`. Remaining Cursor-only features (such as Automations) are skipped with one line: `Skipped on DSH: <step>. <reason>.`
 
 ## Limitations
 

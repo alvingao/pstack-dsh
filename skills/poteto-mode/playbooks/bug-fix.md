@@ -1,6 +1,6 @@
 ### Bug fix
 
-**You own triage, verification, and integration. Delegate the investigation and the fix. Keep formal code review with the blinded pre-PR seats. Stay in the lead.** Pick each subagent's reasoning level for the job, per the Subagents section.
+**You own triage, verification, and integration. Delegate the investigation and the fix. Keep formal code review with the blinded review seats. Stay in the lead.** Pick each subagent's reasoning level for the job, per the Subagents section.
 
 Be scientific. Every shipped line traces to runtime evidence. Belt-and-suspenders that "might help" is a hypothesis, not a fix. It does not ship. When evidence refutes a hypothesis, revert what it motivated. The smallest change the evidence justifies ships, nothing more.
 
