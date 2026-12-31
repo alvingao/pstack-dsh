@@ -70,7 +70,7 @@ dsh plugin --profile desktop add @tanyun/pstack-dsh
 | `Shell`、`Read`、`Write`、`Edit`、`Grep`、`Glob`、`AskQuestion` | `bash`、`read`、`write`、`edit`、`grep`、`glob`、`ask_user_question` |
 | Custom Modes | `/pstack-mode on` |
 | Cursor 模型 slug | `/setup-pstack` 写入的 DSH `provider`/`model`/`reasoning_effort` 路由 |
-| Bugbot | 非琐碎 PR 在开 PR 前由 `opening-a-pr.md` 的根会话扁平对抗评审修复循环替代；普通 GitHub 评审线程用 `gh` 处理 |
+| Bugbot | 非琐碎 PR 由 `opening-a-pr.md` 的根会话扁平对抗评审修复循环替代：普通 PR 在开 PR 前运行，Autopilot-full 和 Autopilot-stack 在提前打开的非草稿 PR 上、cleanup 之后、报告 code-ready 之前运行；普通 GitHub 评审线程用 `gh` 处理 |
 | `cursor-team-kit`（`/deslop`、`control-ui`、`control-cli`） | `/deslop` 已作为 DSH 内置技能提供；UI 与 CLI 验证改用项目的 `verify-*` 技能或真实界面检查 |
 | Automations 与其他 Cursor 独有功能 | 跳过后写一行：`Skipped on DSH: <step>. <reason>.`（`/loop` 改用 `create_goal` 与 `schedule_create`） |
 
