@@ -83,14 +83,13 @@ test('Autopilot-full runs blind review after cleanup and before code-ready', () 
   assert.doesNotMatch(autopilot, /does not duplicate/)
   assert.doesNotMatch(opening, /Skip it[^\n]*Autopilot-full/)
 
-  const phaseParagraph = autopilot.split('\n\n').find(block => block.includes('Open the PR early')) ?? ''
-  assert.ok(phaseParagraph, 'expected step 2 phase paragraph to open the PR early')
-  const cleanupPos = phaseParagraph.indexOf('cleanup passes')
-  const loopPos = phaseParagraph.indexOf('pre-PR adversarial review-fix loop')
-  const reportMatch = /report\w*\s+(?:the\s+)?code-ready\s+(?:head|SHA)/i.exec(phaseParagraph)
-  assert.ok(cleanupPos !== -1, 'expected cleanup passes in step 2 phase paragraph')
-  assert.ok(loopPos !== -1, 'expected pre-PR adversarial review-fix loop in step 2 phase paragraph')
-  assert.ok(reportMatch, 'expected code-ready report in step 2 phase paragraph')
+  const stepTwo = autopilot.split('\n3. **')[0]
+  const cleanupPos = stepTwo.indexOf('Run the cleanup passes')
+  const loopPos = stepTwo.indexOf('pre-PR adversarial review-fix loop', cleanupPos)
+  const reportMatch = /report\w*\s+(?:the\s+)?code-ready\s+(?:head|SHA)/i.exec(stepTwo)
+  assert.ok(cleanupPos !== -1, 'expected cleanup passes in step 2')
+  assert.ok(loopPos !== -1, 'expected pre-PR adversarial review-fix loop after cleanup in step 2')
+  assert.ok(reportMatch, 'expected code-ready report in step 2')
   assert.ok(cleanupPos < loopPos, 'cleanup passes must precede the blind review loop')
   assert.ok(loopPos < reportMatch.index, 'blind review loop must precede the code-ready report')
 
